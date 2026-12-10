@@ -9,13 +9,14 @@ import { fetchProducts } from './api'
 import { CartDrawer, type CartLine } from './components/CartDrawer'
 import { ProductCard } from './components/ProductCard'
 import { Snow } from './components/Snow'
+import { ThemeSwitch } from './components/ThemeSwitch'
 import { formatPrice } from './format'
 import { useCart } from './useCart'
 
 const sortOptions = {
-  popular: 'Сначала популярные',
-  cheap: 'Сначала дешёвые',
-  expensive: 'Сначала дорогие',
+  popular: 'Популярные',
+  cheap: 'Подешевле',
+  expensive: 'Подороже',
 } as const
 
 type Sort = keyof typeof sortOptions
@@ -54,13 +55,16 @@ function App() {
         <a className="logo" href="/">
           🎄 Ёлкино
         </a>
-        <button
-          type="button"
-          className="cart-button"
-          onClick={() => setCartOpen(true)}
-        >
-          Корзина <span className="cart-count">{count}</span>
-        </button>
+        <div className="topbar-actions">
+          <ThemeSwitch />
+          <button
+            type="button"
+            className="cart-button"
+            onClick={() => setCartOpen(true)}
+          >
+            Корзина <span className="cart-count">{count}</span>
+          </button>
+        </div>
       </header>
 
       <section className="hero">
@@ -77,13 +81,16 @@ function App() {
 
       <main id="catalog">
         <div className="toolbar">
-          <div className="chips" role="group" aria-label="Категории">
+          <div
+            className="segmented categories"
+            role="group"
+            aria-label="Категории"
+          >
             {(['all', ...Object.keys(categories)] as (Category | 'all')[]).map(
               (key) => (
                 <button
                   key={key}
                   type="button"
-                  className="chip"
                   aria-pressed={category === key}
                   onClick={() => setCategory(key)}
                 >
@@ -94,7 +101,7 @@ function App() {
           </div>
           <input
             type="search"
-            placeholder="Найти игрушку"
+            placeholder="Поиск"
             aria-label="Поиск по названию"
             value={query}
             onChange={(event) => setQuery(event.target.value)}

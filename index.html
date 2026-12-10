@@ -3,12 +3,30 @@
   <head>
     <meta charset="UTF-8" />
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta
+      name="viewport"
+      content="width=device-width, initial-scale=1.0, viewport-fit=cover"
+    />
     <meta
       name="description"
       content="Ёлкино: ёлочные шары, фигурки, верхушки и гирлянды"
     />
     <title>Ёлкино — новогодние игрушки</title>
+    <script>
+      // Тема ставится до отрисовки страницы, иначе она мигнёт светлой.
+      {
+        let theme = null
+        try {
+          theme = localStorage.getItem('theme')
+        } catch {}
+        if (theme !== 'light' && theme !== 'dark') {
+          theme = matchMedia('(prefers-color-scheme: dark)').matches
+            ? 'dark'
+            : 'light'
+        }
+        document.documentElement.dataset.theme = theme
+      }
+    </script>
   </head>
   <body>
     <div id="root"></div>
