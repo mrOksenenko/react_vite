@@ -1,132 +1,160 @@
-import { useState } from 'react'
-import heroImg from './assets/hero.png'
-import reactLogo from './assets/react.svg'
-import viteLogo from './assets/vite.svg'
-import './App.css'
+import { useEffect, useState } from 'react'
+import {
+  FREE_DELIVERY_FROM,
+  categories,
+  type Category,
+  type Product,
+} from '../shared/catalog'
+import { fetchProducts } from './api'
+import { CartDrawer, type CartLine } from './components/CartDrawer'
+import { ProductCard } from './components/ProductCard'
+import { Snow } from './components/Snow'
+import { formatPrice } from './format'
+import { useCart } from './useCart'
+
+const sortOptions = {
+  popular: 'Сначала популярные',
+  cheap: 'Сначала дешёвые',
+  expensive: 'Сначала дорогие',
+} as const
+
+type Sort = keyof typeof sortOptions
 
 function App() {
-  const [count, setCount] = useState(0)
-  const [name, setName] = useState('unknown')
+  const [products, setProducts] = useState<Product[] | null>(null)
+  const [failed, setFailed] = useState(false)
+  const [attempt, setAttempt] = useState(0)
+  const [category, setCategory] = useState<Category | 'all'>('all')
+  const [query, setQuery] = useState('')
+  const [sort, setSort] = useState<Sort>('popular')
+  const [cartOpen, setCartOpen] = useState(false)
+  const { cart, setQuantity, clear } = useCart()
+
+  useEffect(() => {
+    fetchProducts().then(setProducts, () => setFailed(true))
+  }, [attempt])
+
+  const lines: CartLine[] = (products ?? [])
+    .filter((product) => cart[product.id])
+    .map((product) => ({ product, quantity: cart[product.id] }))
+  const count = lines.reduce((sum, line) => sum + line.quantity, 0)
+
+  const needle = query.trim().toLowerCase()
+  const visible = (products ?? []).filter(
+    (product) =>
+      (category === 'all' || product.category === category) &&
+      product.name.toLowerCase().includes(needle),
+  )
+  if (sort === 'cheap') visible.sort((a, b) => a.price - b.price)
+  if (sort === 'expensive') visible.sort((a, b) => b.price - a.price)
 
   return (
     <>
-      <section id="center">
-        <div className="hero">
-          <img src={heroImg} className="base" width="170" height="179" alt="" />
-          <img src={reactLogo} className="framework" alt="React logo" />
-          <img src={viteLogo} className="vite" alt="Vite logo" />
-        </div>
-        <div>
-          <h1>Get started</h1>
-          <p>
-            Edit <code>src/App.tsx</code> and save to test <code>HMR</code>
-          </p>
-        </div>
+      <header className="topbar">
+        <a className="logo" href="/">
+          🎄 Ёлкино
+        </a>
         <button
           type="button"
-          className="counter"
-          onClick={() => setCount((count) => count + 1)}
+          className="cart-button"
+          onClick={() => setCartOpen(true)}
         >
-          Count is {count}
+          Корзина <span className="cart-count">{count}</span>
         </button>
-        <button
-          type="button"
-          className="counter"
-          onClick={async () => {
-            const response = await fetch('/api/')
-            const data: { name: string } = await response.json()
-            setName(data.name)
-          }}
-        >
-          Name from API is: {name}
-        </button>
+      </header>
+
+      <section className="hero">
+        <Snow />
+        <h1>Игрушки, с которых начинается праздник</h1>
+        <p>
+          Шары, фигурки и гирлянды для вашей ёлки. Бесплатная доставка от{' '}
+          {formatPrice(FREE_DELIVERY_FROM)}.
+        </p>
+        <a className="button" href="#catalog">
+          Смотреть каталог
+        </a>
       </section>
 
-      <div className="ticks"></div>
-
-      <section id="next-steps">
-        <div id="docs">
-          <svg className="icon" role="presentation" aria-hidden="true">
-            <use href="/icons.svg#documentation-icon"></use>
-          </svg>
-          <h2>Documentation</h2>
-          <p>Your questions, answered</p>
-          <ul>
-            <li>
-              <a href="https://vite.dev/" target="_blank">
-                <img className="logo" src={viteLogo} alt="" />
-                Explore Vite
-              </a>
-            </li>
-            <li>
-              <a href="https://react.dev/" target="_blank">
-                <img className="button-icon" src={reactLogo} alt="" />
-                Learn more
-              </a>
-            </li>
-          </ul>
+      <main id="catalog">
+        <div className="toolbar">
+          <div className="chips" role="group" aria-label="Категории">
+            {(['all', ...Object.keys(categories)] as (Category | 'all')[]).map(
+              (key) => (
+                <button
+                  key={key}
+                  type="button"
+                  className="chip"
+                  aria-pressed={category === key}
+                  onClick={() => setCategory(key)}
+                >
+                  {key === 'all' ? 'Все' : categories[key]}
+                </button>
+              ),
+            )}
+          </div>
+          <input
+            type="search"
+            placeholder="Найти игрушку"
+            aria-label="Поиск по названию"
+            value={query}
+            onChange={(event) => setQuery(event.target.value)}
+          />
+          <select
+            aria-label="Сортировка"
+            value={sort}
+            onChange={(event) => setSort(event.target.value as Sort)}
+          >
+            {Object.entries(sortOptions).map(([value, label]) => (
+              <option key={value} value={value}>
+                {label}
+              </option>
+            ))}
+          </select>
         </div>
-        <div id="social">
-          <svg className="icon" role="presentation" aria-hidden="true">
-            <use href="/icons.svg#social-icon"></use>
-          </svg>
-          <h2>Connect with us</h2>
-          <p>Join the Vite community</p>
-          <ul>
-            <li>
-              <a href="https://github.com/vitejs/vite" target="_blank">
-                <svg
-                  className="button-icon"
-                  role="presentation"
-                  aria-hidden="true"
-                >
-                  <use href="/icons.svg#github-icon"></use>
-                </svg>
-                GitHub
-              </a>
-            </li>
-            <li>
-              <a href="https://chat.vite.dev/" target="_blank">
-                <svg
-                  className="button-icon"
-                  role="presentation"
-                  aria-hidden="true"
-                >
-                  <use href="/icons.svg#discord-icon"></use>
-                </svg>
-                Discord
-              </a>
-            </li>
-            <li>
-              <a href="https://x.com/vite_js" target="_blank">
-                <svg
-                  className="button-icon"
-                  role="presentation"
-                  aria-hidden="true"
-                >
-                  <use href="/icons.svg#x-icon"></use>
-                </svg>
-                X.com
-              </a>
-            </li>
-            <li>
-              <a href="https://bsky.app/profile/vite.dev" target="_blank">
-                <svg
-                  className="button-icon"
-                  role="presentation"
-                  aria-hidden="true"
-                >
-                  <use href="/icons.svg#bluesky-icon"></use>
-                </svg>
-                Bluesky
-              </a>
-            </li>
-          </ul>
-        </div>
-      </section>
 
-      <div className="ticks"></div>
-      <section id="spacer"></section>
+        {failed ? (
+          <div className="empty" role="alert">
+            <p>Не удалось загрузить каталог.</p>
+            <button
+              type="button"
+              className="button"
+              onClick={() => {
+                setFailed(false)
+                setAttempt((n) => n + 1)
+              }}
+            >
+              Повторить
+            </button>
+          </div>
+        ) : !products ? (
+          <p className="empty muted">Распаковываем игрушки…</p>
+        ) : visible.length === 0 ? (
+          <p className="empty muted">Ничего не нашлось. Попробуйте иначе.</p>
+        ) : (
+          <ul className="grid">
+            {visible.map((product) => (
+              <ProductCard
+                key={product.id}
+                product={product}
+                quantity={cart[product.id] ?? 0}
+                onQuantityChange={(next) => setQuantity(product.id, next)}
+              />
+            ))}
+          </ul>
+        )}
+      </main>
+
+      <footer className="footer">
+        Ёлкино — демонстрационный магазин новогодних игрушек
+      </footer>
+
+      <CartDrawer
+        open={cartOpen}
+        lines={lines}
+        onClose={() => setCartOpen(false)}
+        onQuantityChange={setQuantity}
+        onOrdered={clear}
+      />
     </>
   )
 }
