@@ -1,6 +1,6 @@
 # Ёлкино
 
-Интернет-магазин новогодних игрушек: React + TypeScript + Vite на Cloudflare Workers, интерфейс на Material UI.
+Интернет-магазин новогодних игрушек: React + TypeScript + Vite на Cloudflare Workers, интерфейс на shadcn/ui и Tailwind CSS.
 
 Пока это демо: заказы проверяются на сервере, но никуда не сохраняются, оплаты нет.
 
@@ -16,6 +16,6 @@
 ## Структура
 
 - `shared/catalog.ts` — товары, цены и стоимость доставки
-- `src/` — сайт на React; тема Material UI в `src/theme.ts`
+- `src/` — сайт на React; компоненты shadcn/ui в `src/components/ui`, цвета и тёмная тема в `src/index.css`
 - `worker/index.ts` — API: `GET /api/products`, `POST /api/orders`
 - `cloudflare.config.ts` — настройки Cloudflare

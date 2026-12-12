@@ -1,11 +1,7 @@
-import Box from '@mui/material/Box'
-import Button from '@mui/material/Button'
-import Card from '@mui/material/Card'
-import CardActions from '@mui/material/CardActions'
-import CardContent from '@mui/material/CardContent'
-import Chip from '@mui/material/Chip'
-import Typography from '@mui/material/Typography'
 import type { Product } from '../../shared/catalog'
+import { Badge } from '@/components/ui/badge'
+import { Button } from '@/components/ui/button'
+import { Card, CardContent } from '@/components/ui/card'
 import { formatPrice } from '../format'
 import { QuantityControl } from './QuantityControl'
 import { ToyArt } from './ToyArt'
@@ -18,90 +14,46 @@ interface Props {
 
 export function ProductCard({ product, quantity, onQuantityChange }: Props) {
   return (
-    <Card
-      sx={{
-        position: 'relative',
-        display: 'flex',
-        flexDirection: 'column',
-        height: 1,
-      }}
-    >
+    <Card className="relative h-full gap-2 p-2 sm:gap-3 sm:p-3">
       {product.badge && (
-        <Chip
-          label={product.badge}
-          size="small"
-          color="warning"
-          sx={{ position: 'absolute', top: 14, left: 14, zIndex: 1, fontWeight: 700 }}
-        />
+        <Badge className="absolute top-3.5 left-3.5 z-10 bg-amber-400 font-bold text-amber-950 sm:top-5 sm:left-5">
+          {product.badge}
+        </Badge>
       )}
-      <Box
-        sx={{
-          m: { xs: 1, sm: 1.5 },
-          mb: 0,
-          p: 1.5,
-          display: 'grid',
-          placeItems: 'center',
-          borderRadius: 2,
-          bgcolor: 'action.hover',
-        }}
-      >
-        <Box sx={{ width: 1, maxWidth: 150, aspectRatio: '1' }}>
+      <div className="grid place-items-center rounded-lg bg-muted p-3">
+        <div className="aspect-square w-full max-w-37.5">
           <ToyArt shape={product.shape} colors={product.colors} />
-        </Box>
-      </Box>
+        </div>
+      </div>
 
-      <CardContent
-        sx={{ flexGrow: 1, px: { xs: 1.25, sm: 2 }, py: 1, '&:last-child': { pb: 1 } }}
-      >
-        <Typography
-          variant="subtitle1"
-          component="h3"
-          sx={{ fontWeight: 500, lineHeight: 1.25, fontSize: { xs: '0.95rem', sm: '1rem' } }}
-        >
+      <CardContent className="flex-1 px-1">
+        <h3 className="text-[0.95rem] leading-tight font-medium sm:text-base">
           {product.name}
-        </Typography>
-        <Typography
-          variant="body2"
-          color="text.secondary"
-          sx={{ mt: 0.5, fontSize: { xs: '0.8rem', sm: '0.875rem' } }}
-        >
+        </h3>
+        <p className="mt-1 text-xs text-muted-foreground sm:text-sm">
           {product.description}
-        </Typography>
+        </p>
       </CardContent>
 
-      <CardActions
-        disableSpacing
-        sx={{
-          flexDirection: { xs: 'column', sm: 'row' },
-          alignItems: { xs: 'stretch', sm: 'center' },
-          justifyContent: 'space-between',
-          gap: 1,
-          px: { xs: 1.25, sm: 2 },
-          pt: 0,
-          pb: { xs: 1.25, sm: 2 },
-        }}
-      >
-        <Typography variant="h6" component="p" sx={{ fontWeight: 700 }}>
-          {formatPrice(product.price)}
-        </Typography>
+      <div className="flex flex-col gap-2 px-1 sm:flex-row sm:items-center sm:justify-between">
+        <strong className="text-lg">{formatPrice(product.price)}</strong>
         {quantity > 0 ? (
-          <Box sx={{ width: { xs: 1, sm: 'auto' } }}>
+          <div className="sm:w-36">
             <QuantityControl
               name={product.name}
               quantity={quantity}
               onChange={onQuantityChange}
             />
-          </Box>
+          </div>
         ) : (
           <Button
-            variant="contained"
             onClick={() => onQuantityChange(1)}
             aria-label={`Добавить в корзину: ${product.name}`}
           >
             В корзину
           </Button>
         )}
-      </CardActions>
+      </div>
     </Card>
   )
 }

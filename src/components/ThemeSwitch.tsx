@@ -1,41 +1,36 @@
-import DarkModeIcon from '@mui/icons-material/DarkMode'
-import LightModeIcon from '@mui/icons-material/LightMode'
-import Box from '@mui/material/Box'
-import ToggleButton from '@mui/material/ToggleButton'
-import ToggleButtonGroup from '@mui/material/ToggleButtonGroup'
-import type { Theme } from '../useTheme'
+import { MoonIcon, SunIcon } from 'lucide-react'
+import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group'
+import type { Theme } from '@/useTheme'
 
 interface Props {
   mode: Theme
   onChange: (mode: Theme) => void
 }
 
-const buttonSx = { minWidth: 44, minHeight: 40, px: { xs: 1, sm: 2 } }
+const itemClass =
+  'data-[state=on]:bg-accent data-[state=on]:text-accent-foreground'
 
 export function ThemeSwitch({ mode, onChange }: Props) {
   return (
-    <ToggleButtonGroup
-      exclusive
-      size="small"
+    <ToggleGroup
+      type="single"
+      variant="outline"
+      spacing={0}
       value={mode}
       aria-label="Тема"
-      onChange={(_, next: Theme | null) => {
-        // Нажатие на уже выбранную кнопку снимает выбор: игнорируем
-        if (next) onChange(next)
+      onValueChange={(next) => {
+        // Повторное нажатие снимает выбор: игнорируем
+        if (next) onChange(next as Theme)
       }}
     >
-      <ToggleButton value="light" aria-label="Светлая тема" sx={buttonSx}>
-        <LightModeIcon fontSize="small" />
-        <Box component="span" sx={{ display: { xs: 'none', sm: 'inline' }, ml: 1 }}>
-          Светлая
-        </Box>
-      </ToggleButton>
-      <ToggleButton value="dark" aria-label="Тёмная тема" sx={buttonSx}>
-        <DarkModeIcon fontSize="small" />
-        <Box component="span" sx={{ display: { xs: 'none', sm: 'inline' }, ml: 1 }}>
-          Тёмная
-        </Box>
-      </ToggleButton>
-    </ToggleButtonGroup>
+      <ToggleGroupItem value="light" aria-label="Светлая тема" className={itemClass}>
+        <SunIcon />
+        <span className="hidden sm:inline">Светлая</span>
+      </ToggleGroupItem>
+      <ToggleGroupItem value="dark" aria-label="Тёмная тема" className={itemClass}>
+        <MoonIcon />
+        <span className="hidden sm:inline">Тёмная</span>
+      </ToggleGroupItem>
+    </ToggleGroup>
   )
 }

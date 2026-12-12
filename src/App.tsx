@@ -1,23 +1,5 @@
-import SearchIcon from '@mui/icons-material/Search'
-import ShoppingCartIcon from '@mui/icons-material/ShoppingCart'
-import AppBar from '@mui/material/AppBar'
-import Badge from '@mui/material/Badge'
-import Box from '@mui/material/Box'
-import Button from '@mui/material/Button'
-import CircularProgress from '@mui/material/CircularProgress'
-import Container from '@mui/material/Container'
-import CssBaseline from '@mui/material/CssBaseline'
-import Grid from '@mui/material/Grid'
-import IconButton from '@mui/material/IconButton'
-import InputAdornment from '@mui/material/InputAdornment'
-import Stack from '@mui/material/Stack'
-import { ThemeProvider } from '@mui/material/styles'
-import Tab from '@mui/material/Tab'
-import Tabs from '@mui/material/Tabs'
-import TextField from '@mui/material/TextField'
-import Toolbar from '@mui/material/Toolbar'
-import Typography from '@mui/material/Typography'
-import { useEffect, useMemo, useState } from 'react'
+import { SearchIcon, ShoppingCartIcon } from 'lucide-react'
+import { useEffect, useState } from 'react'
 import {
   FREE_DELIVERY_FROM,
   categories,
@@ -29,8 +11,12 @@ import { CartDrawer, type CartLine } from './components/CartDrawer'
 import { ProductCard } from './components/ProductCard'
 import { Snow } from './components/Snow'
 import { ThemeSwitch } from './components/ThemeSwitch'
+import { Button } from '@/components/ui/button'
+import { Input } from '@/components/ui/input'
+import { NativeSelect, NativeSelectOption } from '@/components/ui/native-select'
+import { Spinner } from '@/components/ui/spinner'
+import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { formatPrice } from './format'
-import { createAppTheme } from './theme'
 import { useCart } from './useCart'
 import { useTheme } from './useTheme'
 
@@ -44,7 +30,6 @@ type Sort = keyof typeof sortOptions
 
 function App() {
   const { theme: mode, chooseTheme } = useTheme()
-  const theme = useMemo(() => createAppTheme(mode), [mode])
   const [products, setProducts] = useState<Product[] | null>(null)
   const [failed, setFailed] = useState(false)
   const [attempt, setAttempt] = useState(0)
@@ -73,178 +58,107 @@ function App() {
   if (sort === 'expensive') visible.sort((a, b) => b.price - a.price)
 
   return (
-    <ThemeProvider theme={theme}>
-      <CssBaseline enableColorScheme />
-
-      <AppBar
-        position="sticky"
-        color="default"
-        sx={{ pt: 'env(safe-area-inset-top)' }}
-      >
-        <Toolbar
-          sx={{
-            width: 1,
-            maxWidth: 1200,
-            mx: 'auto',
-            justifyContent: 'space-between',
-            gap: 1,
-          }}
-        >
-          <Typography
-            variant="h6"
-            component="a"
-            href="/"
-            sx={{
-              color: 'inherit',
-              fontWeight: 700,
-              textDecoration: 'none',
-              whiteSpace: 'nowrap',
-            }}
-          >
+    <>
+      <header className="sticky top-0 z-40 border-b bg-background/85 pt-[env(safe-area-inset-top)] backdrop-blur-md">
+        <div className="mx-auto flex max-w-300 items-center justify-between gap-2 px-3 py-2 sm:px-4">
+          <a href="/" className="text-lg font-bold whitespace-nowrap">
             🎄 Ёлкино
-          </Typography>
+          </a>
 
-          <Stack direction="row" spacing={1} sx={{ alignItems: 'center' }}>
+          <div className="flex items-center gap-2">
             <ThemeSwitch mode={mode} onChange={chooseTheme} />
-            <IconButton
+            <Button
+              size="icon"
+              className="relative sm:hidden"
               onClick={() => setCartOpen(true)}
               aria-label={`Корзина, товаров: ${count}`}
-              sx={{ display: { xs: 'inline-flex', sm: 'none' }, width: 44, height: 44 }}
             >
-              <Badge badgeContent={count} color="primary" showZero>
-                <ShoppingCartIcon />
-              </Badge>
-            </IconButton>
-            <Button
-              variant="contained"
-              startIcon={<ShoppingCartIcon />}
-              onClick={() => setCartOpen(true)}
-              sx={{ display: { xs: 'none', sm: 'inline-flex' } }}
-            >
+              <ShoppingCartIcon />
+              <span className="absolute -top-1.5 -right-1.5 grid min-w-5 place-items-center rounded-full bg-amber-400 px-1 text-xs font-bold text-amber-950">
+                {count}
+              </span>
+            </Button>
+            <Button className="hidden sm:inline-flex" onClick={() => setCartOpen(true)}>
+              <ShoppingCartIcon />
               Корзина ({count})
             </Button>
-          </Stack>
-        </Toolbar>
-      </AppBar>
+          </div>
+        </div>
+      </header>
 
-      <Container maxWidth="lg" sx={{ px: { xs: 1.5, sm: 2 } }}>
-        <Box
-          component="section"
-          sx={{
-            position: 'relative',
-            overflow: 'hidden',
-            mt: { xs: 1.5, sm: 2 },
-            px: 2,
-            py: { xs: 4, sm: 7 },
-            borderRadius: { xs: 3, sm: 4 },
-            textAlign: 'center',
-            color: '#fff',
-            background: 'linear-gradient(135deg, #0b3d2e 0%, #1e6b4f 100%)',
-          }}
-        >
+      <div className="mx-auto max-w-300 px-3 sm:px-4">
+        <section className="relative mt-3 grid justify-items-center gap-3 overflow-hidden rounded-3xl bg-linear-to-br from-[#0b3d2e] to-[#1e6b4f] px-4 py-10 text-center text-white sm:mt-4 sm:gap-4 sm:py-16">
           <Snow />
-          <Stack
-            spacing={{ xs: 1.5, sm: 2 }}
-            sx={{ position: 'relative', alignItems: 'center' }}
-          >
-            <Typography
-              variant="h3"
-              component="h1"
-              sx={{
-                maxWidth: '18ch',
-                fontSize: { xs: '1.75rem', sm: '2.75rem' },
-                fontWeight: 700,
-                lineHeight: 1.15,
-                textWrap: 'balance',
-              }}
-            >
-              Игрушки, с которых начинается праздник
-            </Typography>
-            <Typography sx={{ maxWidth: '44ch', opacity: 0.85, textWrap: 'balance' }}>
-              Шары, фигурки и гирлянды для вашей ёлки. Бесплатная доставка от{' '}
-              {formatPrice(FREE_DELIVERY_FROM)}.
-            </Typography>
-            <Button variant="contained" size="large" href="#catalog">
-              Смотреть каталог
-            </Button>
-          </Stack>
-        </Box>
+          <h1 className="relative max-w-[18ch] text-balance text-[1.75rem] leading-tight font-bold sm:text-5xl">
+            Игрушки, с которых начинается праздник
+          </h1>
+          <p className="relative max-w-[44ch] text-balance opacity-85">
+            Шары, фигурки и гирлянды для вашей ёлки. Бесплатная доставка от{' '}
+            {formatPrice(FREE_DELIVERY_FROM)}.
+          </p>
+          <Button size="lg" className="relative" asChild>
+            <a href="#catalog">Смотреть каталог</a>
+          </Button>
+        </section>
 
-        <Box component="main" id="catalog" sx={{ pt: 2, pb: 4, scrollMarginTop: 80 }}>
-          <Stack
-            direction={{ xs: 'column', md: 'row' }}
-            spacing={1.5}
-            sx={{
-              mb: 2,
-              justifyContent: 'space-between',
-              alignItems: { md: 'center' },
-            }}
-          >
+        <main id="catalog" className="scroll-mt-20 pt-4 pb-8">
+          <div className="mb-4 flex flex-col gap-3 md:flex-row md:items-center md:justify-between">
             <Tabs
               value={category}
-              onChange={(_, value: Category | 'all') => setCategory(value)}
-              variant="scrollable"
-              scrollButtons="auto"
-              allowScrollButtonsMobile
-              aria-label="Категории"
-              sx={{
-                minWidth: 0,
-                borderBottom: 1,
-                borderColor: 'divider',
-                '& .MuiTab-root': { minWidth: 0, px: 2 },
-              }}
+              onValueChange={(value) => setCategory(value as Category | 'all')}
+              className="min-w-0"
             >
-              <Tab value="all" label="Все" />
-              {(Object.keys(categories) as Category[]).map((key) => (
-                <Tab key={key} value={key} label={categories[key]} />
-              ))}
+              {/* На телефоне вкладки прокручиваются по горизонтали */}
+              <TabsList
+                aria-label="Категории"
+                className="h-auto w-full justify-start overflow-x-auto [scrollbar-width:none] sm:w-fit [&::-webkit-scrollbar]:hidden"
+              >
+                <TabsTrigger value="all" className="h-10 flex-none px-4 sm:h-8">
+                  Все
+                </TabsTrigger>
+                {(Object.keys(categories) as Category[]).map((key) => (
+                  <TabsTrigger
+                    key={key}
+                    value={key}
+                    className="h-10 flex-none px-4 sm:h-8"
+                  >
+                    {categories[key]}
+                  </TabsTrigger>
+                ))}
+              </TabsList>
             </Tabs>
 
-            <Stack direction="row" spacing={1}>
-              <TextField
-                type="search"
-                size="small"
-                placeholder="Поиск"
-                value={query}
-                onChange={(event) => setQuery(event.target.value)}
-                sx={{ flex: 1, minWidth: 0 }}
-                slotProps={{
-                  htmlInput: { 'aria-label': 'Поиск по названию' },
-                  input: {
-                    startAdornment: (
-                      <InputAdornment position="start">
-                        <SearchIcon fontSize="small" />
-                      </InputAdornment>
-                    ),
-                  },
-                }}
-              />
-              <TextField
-                select
-                size="small"
+            <div className="flex gap-2">
+              <div className="relative min-w-0 flex-1">
+                <SearchIcon className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-muted-foreground" />
+                <Input
+                  type="search"
+                  placeholder="Поиск"
+                  aria-label="Поиск по названию"
+                  value={query}
+                  onChange={(event) => setQuery(event.target.value)}
+                  className="pl-9"
+                />
+              </div>
+              <NativeSelect
+                aria-label="Сортировка"
                 value={sort}
                 onChange={(event) => setSort(event.target.value as Sort)}
-                sx={{ width: { xs: '48%', md: 180 } }}
-                slotProps={{
-                  // Родной список выбора удобнее на телефоне
-                  select: { native: true },
-                  htmlInput: { 'aria-label': 'Сортировка' },
-                }}
+                className="w-[52%] md:w-44"
               >
                 {Object.entries(sortOptions).map(([value, label]) => (
-                  <option key={value} value={value}>
+                  <NativeSelectOption key={value} value={value}>
                     {label}
-                  </option>
+                  </NativeSelectOption>
                 ))}
-              </TextField>
-            </Stack>
-          </Stack>
+              </NativeSelect>
+            </div>
+          </div>
 
           {failed ? (
-            <Stack spacing={2} role="alert" sx={{ alignItems: 'center', py: 6 }}>
-              <Typography>Не удалось загрузить каталог.</Typography>
+            <div role="alert" className="grid justify-items-center gap-4 py-12">
+              <p>Не удалось загрузить каталог.</p>
               <Button
-                variant="contained"
                 onClick={() => {
                   setFailed(false)
                   setAttempt((n) => n + 1)
@@ -252,54 +166,35 @@ function App() {
               >
                 Повторить
               </Button>
-            </Stack>
+            </div>
           ) : !products ? (
-            <Stack spacing={2} sx={{ alignItems: 'center', py: 6 }}>
-              <CircularProgress aria-label="Загрузка каталога" />
-              <Typography color="text.secondary">Распаковываем игрушки…</Typography>
-            </Stack>
+            <div className="grid justify-items-center gap-4 py-12 text-muted-foreground">
+              <Spinner className="size-8" aria-label="Загрузка каталога" />
+              <p>Распаковываем игрушки…</p>
+            </div>
           ) : visible.length === 0 ? (
-            <Typography color="text.secondary" sx={{ textAlign: 'center', py: 6 }}>
+            <p className="py-12 text-center text-muted-foreground">
               Ничего не нашлось. Попробуйте иначе.
-            </Typography>
+            </p>
           ) : (
-            <Grid
-              container
-              component="ul"
-              spacing={{ xs: 1, sm: 2 }}
-              sx={{ listStyle: 'none', m: 0, p: 0 }}
-            >
+            <ul className="grid grid-cols-2 gap-2 sm:grid-cols-3 sm:gap-4 md:grid-cols-4">
               {visible.map((product) => (
-                <Grid
-                  key={product.id}
-                  component="li"
-                  size={{ xs: 6, sm: 4, md: 3 }}
-                >
+                <li key={product.id}>
                   <ProductCard
                     product={product}
                     quantity={cart[product.id] ?? 0}
                     onQuantityChange={(next) => setQuantity(product.id, next)}
                   />
-                </Grid>
+                </li>
               ))}
-            </Grid>
+            </ul>
           )}
-        </Box>
-      </Container>
+        </main>
+      </div>
 
-      <Typography
-        component="footer"
-        variant="caption"
-        color="text.secondary"
-        sx={{
-          display: 'block',
-          textAlign: 'center',
-          px: 2,
-          pb: 'calc(env(safe-area-inset-bottom) + 24px)',
-        }}
-      >
+      <footer className="px-4 pb-[calc(env(safe-area-inset-bottom)+1.5rem)] text-center text-xs text-muted-foreground">
         Ёлкино — демонстрационный магазин новогодних игрушек
-      </Typography>
+      </footer>
 
       <CartDrawer
         open={cartOpen}
@@ -308,7 +203,7 @@ function App() {
         onQuantityChange={setQuantity}
         onOrdered={clear}
       />
-    </ThemeProvider>
+    </>
   )
 }
 

@@ -1,9 +1,6 @@
-import AddIcon from '@mui/icons-material/Add'
-import RemoveIcon from '@mui/icons-material/Remove'
-import IconButton from '@mui/material/IconButton'
-import Stack from '@mui/material/Stack'
-import Typography from '@mui/material/Typography'
+import { MinusIcon, PlusIcon } from 'lucide-react'
 import { MAX_QUANTITY } from '../../shared/catalog'
+import { Button } from '@/components/ui/button'
 
 interface Props {
   name: string
@@ -11,36 +8,29 @@ interface Props {
   onChange: (quantity: number) => void
 }
 
-const buttonSx = { width: 44, height: 44, bgcolor: 'action.hover' }
-
 export function QuantityControl({ name, quantity, onChange }: Props) {
   return (
-    <Stack
-      direction="row"
-      sx={{ alignItems: 'center', justifyContent: 'space-between' }}
-    >
-      <IconButton
-        sx={buttonSx}
+    <div className="flex items-center justify-between gap-1">
+      <Button
+        variant="secondary"
+        size="icon"
         onClick={() => onChange(quantity - 1)}
         aria-label={`Убрать одну штуку: ${name}`}
       >
-        <RemoveIcon fontSize="small" />
-      </IconButton>
-      <Typography
-        component="span"
-        aria-live="polite"
-        sx={{ minWidth: 28, textAlign: 'center', fontWeight: 700 }}
-      >
+        <MinusIcon />
+      </Button>
+      <span aria-live="polite" className="min-w-7 text-center font-bold">
         {quantity}
-      </Typography>
-      <IconButton
-        sx={buttonSx}
+      </span>
+      <Button
+        variant="secondary"
+        size="icon"
         onClick={() => onChange(quantity + 1)}
         disabled={quantity >= MAX_QUANTITY}
         aria-label={`Добавить ещё одну штуку: ${name}`}
       >
-        <AddIcon fontSize="small" />
-      </IconButton>
-    </Stack>
+        <PlusIcon />
+      </Button>
+    </div>
   )
 }

@@ -14,11 +14,11 @@
     <title>Ёлкино — новогодние игрушки</title>
     <style>
       /* Фон до загрузки скриптов, чтобы тёмная тема не вспыхивала белым */
-      html[data-theme='light'] {
+      html {
         background: #f7f5f0;
       }
-      html[data-theme='dark'] {
-        background: #121212;
+      html.dark {
+        background: #141414;
         color-scheme: dark;
       }
     </style>
@@ -34,7 +34,7 @@
             ? 'dark'
             : 'light'
         }
-        document.documentElement.dataset.theme = theme
+        document.documentElement.classList.toggle('dark', theme === 'dark')
       }
     </script>
   </head>

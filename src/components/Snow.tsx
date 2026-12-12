@@ -1,13 +1,3 @@
-import Box from '@mui/material/Box'
-import { keyframes } from '@mui/material/styles'
-
-const fall = keyframes`
-  to {
-    top: 100%;
-    transform: rotate(360deg);
-  }
-`
-
 const flakes = Array.from({ length: 30 }, (_, i) => ({
   left: `${(i * 37) % 100}%`,
   size: `${0.5 + ((i * 7) % 5) * 0.18}rem`,
@@ -17,32 +7,23 @@ const flakes = Array.from({ length: 30 }, (_, i) => ({
 
 export function Snow() {
   return (
-    <Box
+    <div
       aria-hidden="true"
-      sx={{
-        position: 'absolute',
-        inset: 0,
-        pointerEvents: 'none',
-        color: '#fff',
-        '@media (prefers-reduced-motion: reduce)': { display: 'none' },
-      }}
+      className="pointer-events-none absolute inset-0 text-white motion-reduce:hidden"
     >
       {flakes.map((flake, i) => (
-        <Box
+        <span
           key={i}
-          component="span"
-          sx={{
-            position: 'absolute',
-            top: '-1.5rem',
+          className="absolute -top-6 opacity-50"
+          style={{
             left: flake.left,
             fontSize: flake.size,
-            opacity: 0.5,
-            animation: `${fall} ${flake.duration} linear ${flake.delay} infinite`,
+            animation: `fall ${flake.duration} linear ${flake.delay} infinite`,
           }}
         >
           ❄
-        </Box>
+        </span>
       ))}
-    </Box>
+    </div>
   )
 }

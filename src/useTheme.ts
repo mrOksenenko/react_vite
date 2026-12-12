@@ -16,11 +16,12 @@ function hasSavedTheme() {
 /** Пока пользователь не выбрал тему сам, она повторяет системную. */
 export function useTheme() {
   const [theme, setTheme] = useState<Theme>(() =>
-    document.documentElement.dataset.theme === 'dark' ? 'dark' : 'light',
+    document.documentElement.classList.contains('dark') ? 'dark' : 'light',
   )
 
+  // Tailwind и shadcn включают тёмную тему классом dark на <html>
   useEffect(() => {
-    document.documentElement.dataset.theme = theme
+    document.documentElement.classList.toggle('dark', theme === 'dark')
   }, [theme])
 
   useEffect(() => {
