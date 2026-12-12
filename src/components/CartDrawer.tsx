@@ -1,4 +1,19 @@
-import { useEffect, useRef, useState, type ComponentProps } from 'react'
+import ArrowBackIcon from '@mui/icons-material/ArrowBack'
+import CloseIcon from '@mui/icons-material/Close'
+import Alert from '@mui/material/Alert'
+import Box from '@mui/material/Box'
+import Button from '@mui/material/Button'
+import CircularProgress from '@mui/material/CircularProgress'
+import Divider from '@mui/material/Divider'
+import Drawer from '@mui/material/Drawer'
+import IconButton from '@mui/material/IconButton'
+import LinearProgress from '@mui/material/LinearProgress'
+import Stack from '@mui/material/Stack'
+import { useTheme } from '@mui/material/styles'
+import TextField from '@mui/material/TextField'
+import Typography from '@mui/material/Typography'
+import useMediaQuery from '@mui/material/useMediaQuery'
+import { useState, type ComponentProps } from 'react'
 import {
   FREE_DELIVERY_FROM,
   deliveryPrice,
@@ -23,6 +38,21 @@ interface Props {
   onOrdered: () => void
 }
 
+function Row({ label, value, bold }: { label: string; value: string; bold?: boolean }) {
+  return (
+    <Stack
+      direction="row"
+      sx={{
+        justifyContent: 'space-between',
+        ...(bold && { typography: 'h6', pt: 0.5 }),
+      }}
+    >
+      <span>{label}</span>
+      <span>{value}</span>
+    </Stack>
+  )
+}
+
 export function CartDrawer({
   open,
   lines,
@@ -30,16 +60,13 @@ export function CartDrawer({
   onQuantityChange,
   onOrdered,
 }: Props) {
-  const dialog = useRef<HTMLDialogElement>(null)
+  const theme = useTheme()
+  // На телефоне корзина выезжает снизу, на широком экране — справа
+  const wide = useMediaQuery(theme.breakpoints.up('sm'), { noSsr: true })
   const [checkout, setCheckout] = useState(false)
   const [order, setOrder] = useState<OrderResponse | null>(null)
   const [sending, setSending] = useState(false)
   const [error, setError] = useState('')
-
-  useEffect(() => {
-    if (open) dialog.current?.showModal()
-    else dialog.current?.close()
-  }, [open])
 
   const subtotal = lines.reduce(
     (sum, line) => sum + line.product.price * line.quantity,
@@ -47,11 +74,11 @@ export function CartDrawer({
   )
   const delivery = deliveryPrice(subtotal)
 
-  function handleClose() {
+  // Состояние сбрасываем после закрытия, чтобы содержимое не мигало во время анимации
+  function reset() {
     setCheckout(false)
     setOrder(null)
     setError('')
-    onClose()
   }
 
   const handleSubmit: ComponentProps<'form'>['onSubmit'] = async (event) => {
@@ -81,151 +108,188 @@ export function CartDrawer({
   const title = order ? 'Спасибо!' : checkout ? 'Оформление' : 'Корзина'
 
   return (
-    <dialog
-      ref={dialog}
-      className="drawer"
-      aria-labelledby="drawer-title"
-      onClose={handleClose}
-      onClick={(event) => {
-        // Клик по затемнению вокруг панели закрывает корзину
-        if (event.target === event.currentTarget) event.currentTarget.close()
+    <Drawer
+      anchor={wide ? 'right' : 'bottom'}
+      open={open}
+      onClose={onClose}
+      slotProps={{
+        paper: {
+          role: 'dialog',
+          'aria-labelledby': 'drawer-title',
+          sx: {
+            width: { xs: 1, sm: 420 },
+            maxHeight: { xs: '92dvh', sm: 1 },
+            borderRadius: { xs: '28px 28px 0 0', sm: '28px 0 0 28px' },
+          },
+        },
+        transition: { onExited: reset },
       }}
     >
-      <div className="drawer-body">
-        <header className="drawer-header">
-          <h2 id="drawer-title">{title}</h2>
-          <button
-            type="button"
-            className="icon-button"
-            onClick={() => dialog.current?.close()}
+      <Stack
+        spacing={2}
+        sx={{ p: 2, pb: 'calc(env(safe-area-inset-bottom) + 16px)' }}
+      >
+        <Stack
+          direction="row"
+          sx={{ justifyContent: 'space-between', alignItems: 'center' }}
+        >
+          <Typography id="drawer-title" variant="h5" component="h2">
+            {title}
+          </Typography>
+          <IconButton
+            onClick={onClose}
             aria-label="Закрыть корзину"
+            sx={{ width: 44, height: 44 }}
           >
-            ✕
-          </button>
-        </header>
+            <CloseIcon />
+          </IconButton>
+        </Stack>
 
         {order ? (
-          <div className="empty">
-            <p>
+          <Stack
+            spacing={2}
+            sx={{ alignItems: 'center', textAlign: 'center', py: 2 }}
+          >
+            <Typography>
               Заказ <strong>№ {order.orderId}</strong> на сумму{' '}
               <strong>{formatPrice(order.total)}</strong> принят.
-            </p>
-            <p className="notice">
+            </Typography>
+            <Alert severity="info">
               Это демо-версия магазина: заказ никуда не отправлен, оплата не
               списывается.
-            </p>
-            <button
-              type="button"
-              className="button"
-              onClick={() => dialog.current?.close()}
-            >
+            </Alert>
+            <Button variant="contained" onClick={onClose}>
               Вернуться в каталог
-            </button>
-          </div>
+            </Button>
+          </Stack>
         ) : lines.length === 0 ? (
-          <p className="empty muted">Пока пусто. Выберите игрушки для ёлки!</p>
+          <Typography color="text.secondary" sx={{ textAlign: 'center', py: 4 }}>
+            Пока пусто. Выберите игрушки для ёлки!
+          </Typography>
         ) : (
           <>
             {!checkout && (
-              <ul className="lines">
+              <Stack divider={<Divider />}>
                 {lines.map(({ product, quantity }) => (
-                  <li key={product.id} className="line">
-                    <ToyArt shape={product.shape} colors={product.colors} />
-                    <div>
-                      <div>{product.name}</div>
-                      <div className="muted">
+                  <Stack
+                    key={product.id}
+                    direction="row"
+                    spacing={1.5}
+                    sx={{ alignItems: 'center', py: 1 }}
+                  >
+                    <Box sx={{ width: 48, height: 48, flex: 'none' }}>
+                      <ToyArt shape={product.shape} colors={product.colors} />
+                    </Box>
+                    <Box sx={{ flexGrow: 1, minWidth: 0 }}>
+                      <Typography>{product.name}</Typography>
+                      <Typography variant="body2" color="text.secondary">
                         {formatPrice(product.price * quantity)}
-                      </div>
-                    </div>
+                      </Typography>
+                    </Box>
                     <QuantityControl
                       name={product.name}
                       quantity={quantity}
                       onChange={(next) => onQuantityChange(product.id, next)}
                     />
-                  </li>
+                  </Stack>
                 ))}
-              </ul>
+              </Stack>
             )}
 
-            <dl className="totals">
-              <div>
-                <dt>Товары</dt>
-                <dd>{formatPrice(subtotal)}</dd>
-              </div>
-              <div>
-                <dt>Доставка</dt>
-                <dd>{delivery ? formatPrice(delivery) : 'Бесплатно'}</dd>
-              </div>
-              <div className="total">
-                <dt>Итого</dt>
-                <dd>{formatPrice(subtotal + delivery)}</dd>
-              </div>
-            </dl>
+            <Stack spacing={0.5}>
+              <Row label="Товары" value={formatPrice(subtotal)} />
+              <Row
+                label="Доставка"
+                value={delivery ? formatPrice(delivery) : 'Бесплатно'}
+              />
+              <Divider sx={{ my: 0.5 }} />
+              <Row label="Итого" value={formatPrice(subtotal + delivery)} bold />
+            </Stack>
+
             {delivery > 0 && (
-              <p className="muted">
-                До бесплатной доставки{' '}
-                {formatPrice(FREE_DELIVERY_FROM - subtotal)}
-              </p>
+              <Box>
+                <Typography variant="body2" color="text.secondary">
+                  До бесплатной доставки {formatPrice(FREE_DELIVERY_FROM - subtotal)}
+                </Typography>
+                <LinearProgress
+                  variant="determinate"
+                  value={(subtotal / FREE_DELIVERY_FROM) * 100}
+                  aria-label="Прогресс до бесплатной доставки"
+                  sx={{ mt: 1, height: 6, borderRadius: 3 }}
+                />
+              </Box>
             )}
 
             {checkout ? (
-              <form className="checkout" onSubmit={handleSubmit}>
-                <p className="notice">
+              <Stack component="form" spacing={2} onSubmit={handleSubmit}>
+                <Alert severity="warning">
                   Демо-режим: не вводите настоящие личные данные.
-                </p>
-                <label>
-                  Имя
-                  <input name="name" autoComplete="name" maxLength={100} required />
-                </label>
-                <label>
-                  Телефон
-                  <input
-                    name="phone"
-                    type="tel"
-                    autoComplete="tel"
-                    placeholder="+7 900 000-00-00"
-                    maxLength={30}
-                    required
-                  />
-                </label>
-                <label>
-                  Адрес доставки
-                  <textarea
-                    name="address"
-                    autoComplete="street-address"
-                    rows={2}
-                    maxLength={300}
-                    required
-                  />
-                </label>
+                </Alert>
+                <TextField
+                  label="Имя"
+                  name="name"
+                  autoComplete="name"
+                  required
+                  fullWidth
+                  slotProps={{ htmlInput: { maxLength: 100 } }}
+                />
+                <TextField
+                  label="Телефон"
+                  name="phone"
+                  type="tel"
+                  autoComplete="tel"
+                  placeholder="+7 900 000-00-00"
+                  required
+                  fullWidth
+                  slotProps={{ htmlInput: { maxLength: 30 } }}
+                />
+                <TextField
+                  label="Адрес доставки"
+                  name="address"
+                  autoComplete="street-address"
+                  multiline
+                  minRows={2}
+                  required
+                  fullWidth
+                  slotProps={{ htmlInput: { maxLength: 300 } }}
+                />
                 {error && (
-                  <p className="error" role="alert">
+                  <Alert severity="error" role="alert">
                     {error}
-                  </p>
+                  </Alert>
                 )}
-                <button type="submit" className="button" disabled={sending}>
+                <Button
+                  type="submit"
+                  variant="contained"
+                  size="large"
+                  fullWidth
+                  disabled={sending}
+                  startIcon={
+                    sending ? <CircularProgress size={18} color="inherit" /> : undefined
+                  }
+                >
                   {sending ? 'Отправляем…' : 'Подтвердить заказ'}
-                </button>
-                <button
-                  type="button"
-                  className="link-button"
+                </Button>
+                <Button
+                  startIcon={<ArrowBackIcon />}
                   onClick={() => setCheckout(false)}
                 >
-                  ← Назад в корзину
-                </button>
-              </form>
+                  Назад в корзину
+                </Button>
+              </Stack>
             ) : (
-              <button
-                type="button"
-                className="button"
+              <Button
+                variant="contained"
+                size="large"
+                fullWidth
                 onClick={() => setCheckout(true)}
               >
                 Оформить заказ
-              </button>
+              </Button>
             )}
           </>
         )}
-      </div>
-    </dialog>
+      </Stack>
+    </Drawer>
   )
 }

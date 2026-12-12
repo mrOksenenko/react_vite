@@ -12,7 +12,13 @@ export function ToyArt({ shape, colors }: Props) {
   const fill = `url(#${id})`
 
   return (
-    <svg viewBox="0 0 100 100" className="toy-art" aria-hidden="true">
+    <svg
+      viewBox="0 0 100 100"
+      width="100%"
+      height="100%"
+      style={{ display: 'block' }}
+      aria-hidden="true"
+    >
       <defs>
         <radialGradient id={id} cx="35%" cy="35%" r="75%">
           <stop offset="0%" stopColor={colors[0]} />
