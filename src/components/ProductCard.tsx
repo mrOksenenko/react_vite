@@ -16,7 +16,7 @@ export function ProductCard({ product, quantity, onQuantityChange }: Props) {
   return (
     <Card className="relative h-full gap-2 p-2 sm:gap-3 sm:p-3">
       {product.badge && (
-        <Badge className="absolute top-3.5 left-3.5 z-10 bg-amber-400 font-bold text-amber-950 sm:top-5 sm:left-5">
+        <Badge variant="secondary" className="absolute top-3.5 left-3.5 z-10 sm:top-5 sm:left-5">
           {product.badge}
         </Badge>
       )}
@@ -36,7 +36,7 @@ export function ProductCard({ product, quantity, onQuantityChange }: Props) {
       </CardContent>
 
       <div className="flex flex-col gap-2 px-1 sm:flex-row sm:items-center sm:justify-between">
-        <strong className="text-lg">{formatPrice(product.price)}</strong>
+        <strong className="text-lg font-semibold">{formatPrice(product.price)}</strong>
         {quantity > 0 ? (
           <div className="sm:w-36">
             <QuantityControl

@@ -7,9 +7,6 @@ interface Props {
   onChange: (mode: Theme) => void
 }
 
-const itemClass =
-  'data-[state=on]:bg-accent data-[state=on]:text-accent-foreground'
-
 export function ThemeSwitch({ mode, onChange }: Props) {
   return (
     <ToggleGroup
@@ -23,11 +20,11 @@ export function ThemeSwitch({ mode, onChange }: Props) {
         if (next) onChange(next as Theme)
       }}
     >
-      <ToggleGroupItem value="light" aria-label="Светлая тема" className={itemClass}>
+      <ToggleGroupItem value="light" aria-label="Светлая тема">
         <SunIcon />
         <span className="hidden sm:inline">Светлая</span>
       </ToggleGroupItem>
-      <ToggleGroupItem value="dark" aria-label="Тёмная тема" className={itemClass}>
+      <ToggleGroupItem value="dark" aria-label="Тёмная тема">
         <MoonIcon />
         <span className="hidden sm:inline">Тёмная</span>
       </ToggleGroupItem>

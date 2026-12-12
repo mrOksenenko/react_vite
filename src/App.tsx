@@ -9,7 +9,6 @@ import {
 import { fetchProducts } from './api'
 import { CartDrawer, type CartLine } from './components/CartDrawer'
 import { ProductCard } from './components/ProductCard'
-import { Snow } from './components/Snow'
 import { ThemeSwitch } from './components/ThemeSwitch'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -61,24 +60,25 @@ function App() {
     <>
       <header className="sticky top-0 z-40 border-b bg-background/85 pt-[env(safe-area-inset-top)] backdrop-blur-md">
         <div className="mx-auto flex max-w-300 items-center justify-between gap-2 px-3 py-2 sm:px-4">
-          <a href="/" className="text-lg font-bold whitespace-nowrap">
+          <a href="/" className="text-lg font-semibold tracking-tight whitespace-nowrap">
             🎄 Ёлкино
           </a>
 
           <div className="flex items-center gap-2">
             <ThemeSwitch mode={mode} onChange={chooseTheme} />
             <Button
+              variant="outline"
               size="icon"
               className="relative sm:hidden"
               onClick={() => setCartOpen(true)}
               aria-label={`Корзина, товаров: ${count}`}
             >
               <ShoppingCartIcon />
-              <span className="absolute -top-1.5 -right-1.5 grid min-w-5 place-items-center rounded-full bg-amber-400 px-1 text-xs font-bold text-amber-950">
+              <span className="absolute -top-1.5 -right-1.5 grid min-w-5 place-items-center rounded-full bg-primary px-1 text-xs font-medium text-primary-foreground">
                 {count}
               </span>
             </Button>
-            <Button className="hidden sm:inline-flex" onClick={() => setCartOpen(true)}>
+            <Button variant="outline" className="hidden sm:inline-flex" onClick={() => setCartOpen(true)}>
               <ShoppingCartIcon />
               Корзина ({count})
             </Button>
@@ -87,16 +87,15 @@ function App() {
       </header>
 
       <div className="mx-auto max-w-300 px-3 sm:px-4">
-        <section className="relative mt-3 grid justify-items-center gap-3 overflow-hidden rounded-3xl bg-linear-to-br from-[#0b3d2e] to-[#1e6b4f] px-4 py-10 text-center text-white sm:mt-4 sm:gap-4 sm:py-16">
-          <Snow />
-          <h1 className="relative max-w-[18ch] text-balance text-[1.75rem] leading-tight font-bold sm:text-5xl">
+        <section className="grid justify-items-start gap-3 py-10 sm:py-16">
+          <h1 className="max-w-[18ch] text-balance text-3xl leading-tight font-semibold tracking-tight sm:text-5xl">
             Игрушки, с которых начинается праздник
           </h1>
-          <p className="relative max-w-[44ch] text-balance opacity-85">
+          <p className="max-w-[44ch] text-balance text-muted-foreground">
             Шары, фигурки и гирлянды для вашей ёлки. Бесплатная доставка от{' '}
             {formatPrice(FREE_DELIVERY_FROM)}.
           </p>
-          <Button size="lg" className="relative" asChild>
+          <Button size="lg" asChild>
             <a href="#catalog">Смотреть каталог</a>
           </Button>
         </section>
