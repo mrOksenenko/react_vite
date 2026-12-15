@@ -34,9 +34,16 @@ function CallLine({ call }: { call: ToolCallLog }) {
       <div className="break-words">
         Аргументы: <code className="font-mono">{args}</code>
       </div>
-      <div>
-        Товаров вернул код: <strong>{call.found}</strong>
-      </div>
+      {call.found !== undefined && (
+        <div>
+          Товаров вернул код: <strong>{call.found}</strong>
+        </div>
+      )}
+      {call.result && (
+        <div>
+          Вернул код: <strong>{call.result}</strong>
+        </div>
+      )}
       {call.error && <div className="text-destructive">Ошибка: {call.error}</div>}
     </li>
   )

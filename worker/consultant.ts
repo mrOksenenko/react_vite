@@ -18,9 +18,13 @@ const SYSTEM_PROMPT = `Ты — консультант интернет-мага
 Если функция ничего не нашла, так и скажи и предложи изменить запрос (другая категория или бюджет).
 На приветствия отвечай без вызова функции. На любой вопрос о товарах, ценах, категориях, подарке или бюджете СНАЧАЛА вызови find_products, и только потом отвечай.
 Пиши простым текстом без markdown: без звёздочек, решёток и обратных кавычек. Список — каждый товар с новой строки через «—».
+Время, дату и день недели бери ТОЛЬКО из результата функции get_time: на вопрос о времени СНАЧАЛА вызови её и не угадывай.
 Ответ — не больше 3–4 коротких строк, без вступлений и пересказа вопроса.`
 
 const FIND_PRODUCTS = 'find_products'
+const GET_TIME = 'get_time'
+// Магазин считает в тенге, поэтому по умолчанию время Алматы
+const DEFAULT_TIMEZONE = 'Asia/Almaty'
 
 const tools = [
   {
@@ -42,6 +46,23 @@ const tools = [
           max_price: {
             type: 'number',
             description: 'Максимальная цена товара в тенге',
+          },
+        },
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: GET_TIME,
+      description:
+        'Возвращает точное текущее время, дату и день недели. Вызывай всегда, когда покупатель спрашивает, который час, какое сегодня число или какой день недели. Время не угадывай. Параметр timezone необязателен: по умолчанию время Алматы',
+      parameters: {
+        type: 'object',
+        properties: {
+          timezone: {
+            type: 'string',
+            description: 'Часовой пояс IANA, например Asia/Almaty или Europe/Moscow',
           },
         },
       },
@@ -110,6 +131,34 @@ function readFilters(args: Record<string, unknown>): Filters {
   return filters
 }
 
+/** Проверяем часовой пояс: пустой — по умолчанию, выдуманный — ошибка. */
+function readTimezone(args: Record<string, unknown>): { timezone: string } | { error: string } {
+  const { timezone } = args
+  if (timezone === undefined || timezone === null) return { timezone: DEFAULT_TIMEZONE }
+  if (typeof timezone === 'string' && timezone.length <= 64) {
+    try {
+      new Intl.DateTimeFormat('ru-RU', { timeZone: timezone })
+      return { timezone }
+    } catch {
+      // не часовой пояс: сообщим об этом модели ниже
+    }
+  }
+  return { error: 'timezone должна быть названием часового пояса IANA, например Asia/Almaty' }
+}
+
+function getTime(timeZone: string) {
+  const now = new Date()
+  const format = (options: Intl.DateTimeFormatOptions) =>
+    new Intl.DateTimeFormat('ru-RU', { timeZone, hourCycle: 'h23', ...options }).format(now)
+  return {
+    timezone: timeZone,
+    time: format({ hour: '2-digit', minute: '2-digit', second: '2-digit' }),
+    date: format({ day: 'numeric', month: 'long', year: 'numeric' }),
+    weekday: format({ weekday: 'long' }),
+    utc: now.toISOString(),
+  }
+}
+
 function findProducts(filters: { category?: Category; maxPrice?: number }) {
   return products
     .filter(
@@ -146,9 +195,22 @@ function runToolCall(call: ToolCall): {
     }
   }
 
+  if (name === GET_TIME) {
+    const zone = readTimezone(args)
+    if ('error' in zone) {
+      return { args, result: { error: zone.error }, log: { name, args, error: zone.error } }
+    }
+    const time = getTime(zone.timezone)
+    return {
+      args,
+      result: time,
+      log: { name, args, result: `${time.time}, ${time.date} (${time.timezone})` },
+    }
+  }
+
   if (name !== FIND_PRODUCTS) {
-    const error = `Неизвестная функция. Доступна только ${FIND_PRODUCTS}`
-    return { args, result: { error }, log: { name, args, found: 0, error } }
+    const error = `Неизвестная функция. Доступны: ${FIND_PRODUCTS}, ${GET_TIME}`
+    return { args, result: { error }, log: { name, args, error } }
   }
 
   const filters = readFilters(args)
@@ -173,12 +235,13 @@ interface ModelMessage {
   tool_calls?: ToolCall[] | null
 }
 
-// Цена в тексте ответа: признак того, что модель назвала товары, не вызвав функцию
+// Цена или время в тексте ответа: признак того, что модель назвала их, не вызвав функцию
 const PRICE_IN_TEXT = /\d\s*(₸|тенге|тг\b)/i
+const TIME_IN_TEXT = /\b([01]?\d|2[0-3]):[0-5]\d\b/
 
 /**
  * «Размышления» модели занимают почти всё время ответа, поэтому по умолчанию они
- * выключены. Но без них модель иногда пропускает вызов функции и выдумывает товары:
+ * выключены. Но без них модель иногда пропускает вызов функции и выдумывает товары или время:
  * такие ответы код ловит и перезапрашивает с включёнными «размышлениями».
  */
 async function ask(env: Env, messages: Message[], withTools: boolean, thinking: boolean) {
@@ -211,9 +274,9 @@ async function consult(env: Env, question: string): Promise<ConsultantResponse> 
       !hasCalls &&
       calls.length === 0 &&
       typeof message.content === 'string' &&
-      PRICE_IN_TEXT.test(message.content)
+      (PRICE_IN_TEXT.test(message.content) || TIME_IN_TEXT.test(message.content))
     ) {
-      console.log(JSON.stringify({ consultant: 'retry', reason: 'price without function' }))
+      console.log(JSON.stringify({ consultant: 'retry', reason: 'price or time without function' }))
       message = await ask(env, messages, withTools, true)
     }
     console.log(
