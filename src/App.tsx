@@ -44,16 +44,13 @@ function App() {
   const [cartMounted, setCartMounted] = useState(false)
   const { cart, setQuantity, clear } = useCart()
 
+  // Код корзины подтягиваем заранее, как только палец или курсор потянулись к кнопке
+  const prefetchCart = () => void loadCartDrawer()
+
   const openCart = () => {
     setCartMounted(true)
     setCartOpen(true)
   }
-
-  // Подгружаем код корзины, когда браузер освободится
-  useEffect(() => {
-    const idle = window.requestIdleCallback ?? ((run: () => void) => setTimeout(run, 1500))
-    idle(() => void loadCartDrawer())
-  }, [])
 
   useEffect(() => {
     fetchProducts().then(setProducts, () => setFailed(true))
@@ -91,6 +88,9 @@ function App() {
               size="icon"
               className="relative sm:hidden"
               onClick={openCart}
+              onPointerEnter={prefetchCart}
+              onFocus={prefetchCart}
+              onTouchStart={prefetchCart}
               aria-label={`Корзина, товаров: ${count}`}
             >
               <ShoppingCartIcon />
@@ -98,7 +98,13 @@ function App() {
                 {count}
               </span>
             </Button>
-            <Button variant="outline" className="hidden sm:inline-flex" onClick={openCart}>
+            <Button
+              variant="outline"
+              className="hidden sm:inline-flex"
+              onClick={openCart}
+              onPointerEnter={prefetchCart}
+              onFocus={prefetchCart}
+            >
               <ShoppingCartIcon />
               Корзина ({count})
             </Button>
