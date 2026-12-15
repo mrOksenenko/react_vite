@@ -27,7 +27,7 @@ export interface Product {
   name: string
   description: string
   category: Category
-  /** Цена в рублях */
+  /** Цена в тенге */
   price: number
   shape: Shape
   colors: [string, string]
@@ -40,7 +40,7 @@ export const products: Product[] = [
     name: 'Шар «Рубиновый»',
     description: 'Глянцевое стекло, диаметр 8 см',
     category: 'balls',
-    price: 390,
+    price: 2300,
     shape: 'ball',
     colors: ['#ff6b6b', '#a80f2a'],
     badge: 'Хит',
@@ -50,7 +50,7 @@ export const products: Product[] = [
     name: 'Шар «Морозный узор»',
     description: 'Матовое стекло с белыми полосами, 8 см',
     category: 'balls',
-    price: 450,
+    price: 2700,
     shape: 'striped',
     colors: ['#7cc8ff', '#1c5fa8'],
   },
@@ -59,7 +59,7 @@ export const products: Product[] = [
     name: 'Шар «Конфетти»',
     description: 'Ручная роспись в горошек, 7 см',
     category: 'balls',
-    price: 420,
+    price: 2500,
     shape: 'dotted',
     colors: ['#4fd18b', '#0f6b43'],
   },
@@ -68,7 +68,7 @@ export const products: Product[] = [
     name: 'Шар «Золотой век»',
     description: 'Зеркальное напыление, 10 см',
     category: 'balls',
-    price: 590,
+    price: 3500,
     shape: 'ball',
     colors: ['#ffe08a', '#b8790a'],
     badge: 'Новинка',
@@ -78,7 +78,7 @@ export const products: Product[] = [
     name: 'Снеговик Тимоша',
     description: 'Подвесная фигурка в вязаном шарфе, 11 см',
     category: 'figures',
-    price: 650,
+    price: 3900,
     shape: 'snowman',
     colors: ['#ffffff', '#d64545'],
   },
@@ -87,7 +87,7 @@ export const products: Product[] = [
     name: 'Пряничный домик',
     description: 'Расписное дерево, 9 см',
     category: 'figures',
-    price: 520,
+    price: 3100,
     shape: 'house',
     colors: ['#d9914f', '#8a4b1f'],
   },
@@ -96,7 +96,7 @@ export const products: Product[] = [
     name: 'Ёлочка с огоньками',
     description: 'Стеклянная фигурка, 12 см',
     category: 'figures',
-    price: 480,
+    price: 2900,
     shape: 'tree',
     colors: ['#3fbf74', '#0d5c36'],
   },
@@ -105,7 +105,7 @@ export const products: Product[] = [
     name: 'Колокольчик',
     description: 'Латунный, с настоящим звоном, 7 см',
     category: 'figures',
-    price: 360,
+    price: 2200,
     shape: 'bell',
     colors: ['#ffd966', '#a66c00'],
   },
@@ -114,7 +114,7 @@ export const products: Product[] = [
     name: 'Звезда на макушку',
     description: 'С блёстками, высота 22 см',
     category: 'toppers',
-    price: 890,
+    price: 5300,
     shape: 'star',
     colors: ['#fff0a8', '#e0a100'],
     badge: 'Хит',
@@ -124,7 +124,7 @@ export const products: Product[] = [
     name: 'Пика «Классика»',
     description: 'Выдувное стекло, высота 30 см',
     category: 'toppers',
-    price: 1150,
+    price: 6900,
     shape: 'spire',
     colors: ['#ff8a8a', '#9c1c35'],
   },
@@ -133,7 +133,7 @@ export const products: Product[] = [
     name: 'Гирлянда «Тёплый свет»',
     description: '100 светодиодов, 10 метров',
     category: 'garlands',
-    price: 990,
+    price: 5900,
     shape: 'lights',
     colors: ['#ffd45c', '#ff7a45'],
   },
@@ -142,15 +142,15 @@ export const products: Product[] = [
     name: 'Бусы «Клюква»',
     description: 'Ёлочные бусы, 5 метров',
     category: 'garlands',
-    price: 340,
+    price: 2000,
     shape: 'beads',
     colors: ['#ff5d73', '#8f0e2c'],
   },
 ]
 
 export const MAX_QUANTITY = 99
-export const DELIVERY_PRICE = 350
-export const FREE_DELIVERY_FROM = 3000
+export const DELIVERY_PRICE = 2100
+export const FREE_DELIVERY_FROM = 18000
 
 export function deliveryPrice(subtotal: number) {
   return subtotal >= FREE_DELIVERY_FROM ? 0 : DELIVERY_PRICE

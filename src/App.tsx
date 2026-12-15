@@ -1,12 +1,12 @@
-import { SearchIcon, ShoppingCartIcon } from 'lucide-react'
+import { SearchIcon, ShoppingCartIcon, TreePineIcon } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import {
-  FREE_DELIVERY_FROM,
   categories,
   type Category,
   type Product,
 } from '../shared/catalog'
 import { fetchProducts } from './api'
+import { Banner } from './components/Banner'
 import { CartDrawer, type CartLine } from './components/CartDrawer'
 import { ProductCard } from './components/ProductCard'
 import { ThemeSwitch } from './components/ThemeSwitch'
@@ -15,7 +15,6 @@ import { Input } from '@/components/ui/input'
 import { NativeSelect, NativeSelectOption } from '@/components/ui/native-select'
 import { Spinner } from '@/components/ui/spinner'
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
-import { formatPrice } from './format'
 import { useCart } from './useCart'
 import { useTheme } from './useTheme'
 
@@ -58,10 +57,13 @@ function App() {
 
   return (
     <>
-      <header className="sticky top-0 z-40 border-b bg-background/85 pt-[env(safe-area-inset-top)] backdrop-blur-md">
-        <div className="mx-auto flex max-w-300 items-center justify-between gap-2 px-3 py-2 sm:px-4">
-          <a href="/" className="text-lg font-semibold tracking-tight whitespace-nowrap">
-            🎄 Ёлкино
+      <header className="sticky top-0 z-40 border-b bg-background/95 pt-[env(safe-area-inset-top)] backdrop-blur supports-backdrop-filter:bg-background/60">
+        <div className="mx-auto flex h-14 max-w-300 items-center justify-between gap-2 px-3 sm:px-4">
+          <a href="/" className="flex items-center gap-2 font-semibold whitespace-nowrap">
+            <span className="grid size-7 place-items-center rounded-md bg-primary text-primary-foreground">
+              <TreePineIcon className="size-4" />
+            </span>
+            Ёлкино
           </a>
 
           <div className="flex items-center gap-2">
@@ -74,7 +76,7 @@ function App() {
               aria-label={`Корзина, товаров: ${count}`}
             >
               <ShoppingCartIcon />
-              <span className="absolute -top-1.5 -right-1.5 grid min-w-5 place-items-center rounded-full bg-primary px-1 text-xs font-medium text-primary-foreground">
+              <span className="absolute -top-1.5 -right-1.5 grid min-w-5 place-items-center rounded-full bg-brand px-1 text-xs font-medium text-brand-foreground">
                 {count}
               </span>
             </Button>
@@ -87,25 +89,14 @@ function App() {
       </header>
 
       <div className="mx-auto max-w-300 px-3 sm:px-4">
-        <section className="grid justify-items-start gap-3 py-10 sm:py-16">
-          <h1 className="max-w-[18ch] text-balance text-3xl leading-tight font-semibold tracking-tight sm:text-5xl">
-            Игрушки, с которых начинается праздник
-          </h1>
-          <p className="max-w-[44ch] text-balance text-muted-foreground">
-            Шары, фигурки и гирлянды для вашей ёлки. Бесплатная доставка от{' '}
-            {formatPrice(FREE_DELIVERY_FROM)}.
-          </p>
-          <Button size="lg" asChild>
-            <a href="#catalog">Смотреть каталог</a>
-          </Button>
-        </section>
+        <Banner onShowCatalog={() => document.getElementById('catalog')?.scrollIntoView({ behavior: 'smooth' })} />
 
-        <main id="catalog" className="scroll-mt-20 pt-4 pb-8">
+        <main id="catalog" className="scroll-mt-20 pb-12">
           <div className="mb-4 flex flex-col gap-3 md:flex-row md:items-center md:justify-between">
             <Tabs
               value={category}
               onValueChange={(value) => setCategory(value as Category | 'all')}
-              className="min-w-0"
+              className="min-w-0 mask-[linear-gradient(to_right,black_88%,transparent)] md:mask-none"
             >
               {/* На телефоне вкладки прокручиваются по горизонтали */}
               <TabsList
@@ -191,7 +182,7 @@ function App() {
         </main>
       </div>
 
-      <footer className="px-4 pb-[calc(env(safe-area-inset-bottom)+1.5rem)] text-center text-xs text-muted-foreground">
+      <footer className="border-t px-4 py-6 pb-[calc(env(safe-area-inset-bottom)+1.5rem)] text-center text-sm text-muted-foreground">
         Ёлкино — демонстрационный магазин новогодних игрушек
       </footer>
 

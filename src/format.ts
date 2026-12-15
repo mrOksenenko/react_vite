@@ -1,9 +1,6 @@
-const rubles = new Intl.NumberFormat('ru-RU', {
-  style: 'currency',
-  currency: 'RUB',
-  maximumFractionDigits: 0,
-})
+const number = new Intl.NumberFormat('ru-RU', { maximumFractionDigits: 0 })
 
+// Знак тенге ставим сами: в локали ru-RU браузеры выводят «KZT»
 export function formatPrice(value: number) {
-  return rubles.format(value)
+  return `${number.format(value)} ₸`
 }

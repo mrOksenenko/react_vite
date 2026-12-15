@@ -1,5 +1,5 @@
 import { MoonIcon, SunIcon } from 'lucide-react'
-import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group'
+import { Button } from '@/components/ui/button'
 import type { Theme } from '@/useTheme'
 
 interface Props {
@@ -8,26 +8,15 @@ interface Props {
 }
 
 export function ThemeSwitch({ mode, onChange }: Props) {
+  const next: Theme = mode === 'dark' ? 'light' : 'dark'
   return (
-    <ToggleGroup
-      type="single"
+    <Button
       variant="outline"
-      spacing={0}
-      value={mode}
-      aria-label="Тема"
-      onValueChange={(next) => {
-        // Повторное нажатие снимает выбор: игнорируем
-        if (next) onChange(next as Theme)
-      }}
+      size="icon"
+      onClick={() => onChange(next)}
+      aria-label={next === 'dark' ? 'Включить тёмную тему' : 'Включить светлую тему'}
     >
-      <ToggleGroupItem value="light" aria-label="Светлая тема">
-        <SunIcon />
-        <span className="hidden sm:inline">Светлая</span>
-      </ToggleGroupItem>
-      <ToggleGroupItem value="dark" aria-label="Тёмная тема">
-        <MoonIcon />
-        <span className="hidden sm:inline">Тёмная</span>
-      </ToggleGroupItem>
-    </ToggleGroup>
+      {mode === 'dark' ? <SunIcon /> : <MoonIcon />}
+    </Button>
   )
 }
