@@ -14,10 +14,11 @@ const MAX_CALLS_PER_ROUND = 3
 
 const SYSTEM_PROMPT = `Ты — консультант интернет-магазина новогодних игрушек «Ёлкино». Отвечай по-русски, коротко и дружелюбно.
 Названия товаров, цены и категории бери ТОЛЬКО из результата функции find_products. Ничего не выдумывай и не вспоминай по памяти.
-Цены указывай в тенге (₸). Данных об остатках на складе нет, поэтому не обещай наличие.
+Цены указывай в тенге (₸). Названия категорий пиши по-русски, ключи balls, figures, toppers, garlands покупателю не показывай. Данных об остатках на складе нет, поэтому не обещай наличие.
 Если функция ничего не нашла, так и скажи и предложи изменить запрос (другая категория или бюджет).
-На приветствия отвечай без вызова функции.
-Пиши простым текстом без markdown: без звёздочек, решёток и обратных кавычек. Список — каждый товар с новой строки через «—».`
+На приветствия отвечай без вызова функции. На любой вопрос о товарах, ценах, категориях, подарке или бюджете СНАЧАЛА вызови find_products, и только потом отвечай.
+Пиши простым текстом без markdown: без звёздочек, решёток и обратных кавычек. Список — каждый товар с новой строки через «—».
+Ответ — не больше 3–4 коротких строк, без вступлений и пересказа вопроса.`
 
 const FIND_PRODUCTS = 'find_products'
 
@@ -172,17 +173,27 @@ interface ModelMessage {
   tool_calls?: ToolCall[] | null
 }
 
-async function ask(env: Env, messages: Message[], withTools: boolean) {
+// Цена в тексте ответа: признак того, что модель назвала товары, не вызвав функцию
+const PRICE_IN_TEXT = /\d\s*(₸|тенге|тг\b)/i
+
+/**
+ * «Размышления» модели занимают почти всё время ответа, поэтому по умолчанию они
+ * выключены. Но без них модель иногда пропускает вызов функции и выдумывает товары:
+ * такие ответы код ловит и перезапрашивает с включёнными «размышлениями».
+ */
+async function ask(env: Env, messages: Message[], withTools: boolean, thinking: boolean) {
   const output = (await env.AI.run(MODEL, {
     messages,
     ...(withTools ? { tools } : {}),
     temperature: 0.2,
-    max_tokens: 700,
+    max_tokens: thinking ? 700 : 400,
+    chat_template_kwargs: { enable_thinking: thinking },
   } as never)) as { choices?: { message?: ModelMessage }[] }
   return output.choices?.[0]?.message ?? {}
 }
 
 async function consult(env: Env, question: string): Promise<ConsultantResponse> {
+  const startedAt = Date.now()
   const messages: Message[] = [
     { role: 'system', content: SYSTEM_PROMPT },
     { role: 'user', content: question },
@@ -191,7 +202,23 @@ async function consult(env: Env, question: string): Promise<ConsultantResponse> 
 
   for (let round = 0; round < MAX_ROUNDS; round++) {
     // В последнем круге функцию не даём: нужен готовый ответ
-    const message = await ask(env, messages, round < MAX_ROUNDS - 1)
+    const roundStartedAt = Date.now()
+    const withTools = round < MAX_ROUNDS - 1
+    let message = await ask(env, messages, withTools, false)
+    const hasCalls = Array.isArray(message.tool_calls) && message.tool_calls.length > 0
+    if (
+      withTools &&
+      !hasCalls &&
+      calls.length === 0 &&
+      typeof message.content === 'string' &&
+      PRICE_IN_TEXT.test(message.content)
+    ) {
+      console.log(JSON.stringify({ consultant: 'retry', reason: 'price without function' }))
+      message = await ask(env, messages, withTools, true)
+    }
+    console.log(
+      JSON.stringify({ consultant: 'model', round, ms: Date.now() - roundStartedAt }),
+    )
     const requested = Array.isArray(message.tool_calls)
       ? message.tool_calls.slice(0, MAX_CALLS_PER_ROUND)
       : []
@@ -202,6 +229,14 @@ async function consult(env: Env, question: string): Promise<ConsultantResponse> 
         typeof message.content === 'string'
           ? message.content.replace(/\*\*|__|`/g, '').replace(/^\s*\*\s+/gm, '— ').trim()
           : ''
+      console.log(
+        JSON.stringify({
+          consultant: 'done',
+          question: question.slice(0, 200),
+          calls: calls.length,
+          ms: Date.now() - startedAt,
+        }),
+      )
       return {
         answer: answer || 'Не получилось ответить. Переформулируйте вопрос.',
         calls,
@@ -214,6 +249,8 @@ async function consult(env: Env, question: string): Promise<ConsultantResponse> 
       const id = typeof call.id === 'string' && call.id ? call.id : `call_${round}_${index}`
       const { args, result, log } = runToolCall(call)
       calls.push(log)
+      // Что модель попросила и что вернул код: видно в логах Worker
+      console.log(JSON.stringify({ consultant: 'call', ...log }))
       echoed.push({
         id,
         type: 'function',
