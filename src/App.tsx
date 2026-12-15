@@ -1,5 +1,5 @@
 import { SearchIcon, ShoppingCartIcon, TreePineIcon } from 'lucide-react'
-import { useEffect, useState } from 'react'
+import { lazy, Suspense, useEffect, useState } from 'react'
 import {
   categories,
   type Category,
@@ -7,16 +7,22 @@ import {
 } from '../shared/catalog'
 import { fetchProducts } from './api'
 import { Banner } from './components/Banner'
-import { CartDrawer, type CartLine } from './components/CartDrawer'
+import type { CartLine } from './components/CartDrawer'
 import { ProductCard } from './components/ProductCard'
 import { ThemeSwitch } from './components/ThemeSwitch'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { NativeSelect, NativeSelectOption } from '@/components/ui/native-select'
 import { Spinner } from '@/components/ui/spinner'
-import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
+import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { useCart } from './useCart'
 import { useTheme } from './useTheme'
+
+// Корзина нужна не сразу: грузим её отдельным куском, чтобы ускорить старт
+const loadCartDrawer = () => import('./components/CartDrawer')
+const CartDrawer = lazy(() =>
+  loadCartDrawer().then((module) => ({ default: module.CartDrawer })),
+)
 
 const sortOptions = {
   popular: 'Популярные',
@@ -35,7 +41,19 @@ function App() {
   const [query, setQuery] = useState('')
   const [sort, setSort] = useState<Sort>('popular')
   const [cartOpen, setCartOpen] = useState(false)
+  const [cartMounted, setCartMounted] = useState(false)
   const { cart, setQuantity, clear } = useCart()
+
+  const openCart = () => {
+    setCartMounted(true)
+    setCartOpen(true)
+  }
+
+  // Подгружаем код корзины, когда браузер освободится
+  useEffect(() => {
+    const idle = window.requestIdleCallback ?? ((run: () => void) => setTimeout(run, 1500))
+    idle(() => void loadCartDrawer())
+  }, [])
 
   useEffect(() => {
     fetchProducts().then(setProducts, () => setFailed(true))
@@ -72,7 +90,7 @@ function App() {
               variant="outline"
               size="icon"
               className="relative sm:hidden"
-              onClick={() => setCartOpen(true)}
+              onClick={openCart}
               aria-label={`Корзина, товаров: ${count}`}
             >
               <ShoppingCartIcon />
@@ -80,7 +98,7 @@ function App() {
                 {count}
               </span>
             </Button>
-            <Button variant="outline" className="hidden sm:inline-flex" onClick={() => setCartOpen(true)}>
+            <Button variant="outline" className="hidden sm:inline-flex" onClick={openCart}>
               <ShoppingCartIcon />
               Корзина ({count})
             </Button>
@@ -92,93 +110,98 @@ function App() {
         <Banner onShowCatalog={() => document.getElementById('catalog')?.scrollIntoView({ behavior: 'smooth' })} />
 
         <main id="catalog" className="scroll-mt-20 pb-12">
-          <div className="mb-4 flex flex-col gap-3 md:flex-row md:items-center md:justify-between">
-            <Tabs
-              value={category}
-              onValueChange={(value) => setCategory(value as Category | 'all')}
-              className="min-w-0 mask-[linear-gradient(to_right,black_88%,transparent)] md:mask-none"
-            >
-              {/* На телефоне вкладки прокручиваются по горизонтали */}
-              <TabsList
-                aria-label="Категории"
-                className="h-auto w-full justify-start overflow-x-auto [scrollbar-width:none] sm:w-fit [&::-webkit-scrollbar]:hidden"
-              >
-                <TabsTrigger value="all" className="h-10 flex-none px-4 sm:h-8">
-                  Все
-                </TabsTrigger>
-                {(Object.keys(categories) as Category[]).map((key) => (
-                  <TabsTrigger
-                    key={key}
-                    value={key}
-                    className="h-10 flex-none px-4 sm:h-8"
-                  >
-                    {categories[key]}
+          <Tabs
+            value={category}
+            onValueChange={(value) => setCategory(value as Category | 'all')}
+            className="gap-0"
+          >
+            <div className="mb-4 flex flex-col gap-3 md:flex-row md:items-center md:justify-between">
+              <div className="min-w-0 mask-[linear-gradient(to_right,black_88%,transparent)] md:mask-none">
+                {/* На телефоне вкладки прокручиваются по горизонтали */}
+                <TabsList
+                  aria-label="Категории"
+                  className="h-auto w-full justify-start overflow-x-auto [scrollbar-width:none] sm:w-fit [&::-webkit-scrollbar]:hidden"
+                >
+                  <TabsTrigger value="all" className="h-10 flex-none px-4 sm:h-8">
+                    Все
                   </TabsTrigger>
-                ))}
-              </TabsList>
-            </Tabs>
-
-            <div className="flex gap-2">
-              <div className="relative min-w-0 flex-1">
-                <SearchIcon className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-muted-foreground" />
-                <Input
-                  type="search"
-                  placeholder="Поиск"
-                  aria-label="Поиск по названию"
-                  value={query}
-                  onChange={(event) => setQuery(event.target.value)}
-                  className="pl-9"
-                />
+                  {(Object.keys(categories) as Category[]).map((key) => (
+                    <TabsTrigger
+                      key={key}
+                      value={key}
+                      className="h-10 flex-none px-4 sm:h-8"
+                    >
+                      {categories[key]}
+                    </TabsTrigger>
+                  ))}
+                </TabsList>
               </div>
-              <NativeSelect
-                aria-label="Сортировка"
-                value={sort}
-                onChange={(event) => setSort(event.target.value as Sort)}
-                className="w-[52%] md:w-44"
-              >
-                {Object.entries(sortOptions).map(([value, label]) => (
-                  <NativeSelectOption key={value} value={value}>
-                    {label}
-                  </NativeSelectOption>
-                ))}
-              </NativeSelect>
-            </div>
-          </div>
 
-          {failed ? (
-            <div role="alert" className="grid justify-items-center gap-4 py-12">
-              <p>Не удалось загрузить каталог.</p>
-              <Button
-                onClick={() => {
-                  setFailed(false)
-                  setAttempt((n) => n + 1)
-                }}
-              >
-                Повторить
-              </Button>
-            </div>
-          ) : !products ? (
-            <div className="grid justify-items-center gap-4 py-12 text-muted-foreground">
-              <Spinner className="size-8" aria-label="Загрузка каталога" />
-              <p>Распаковываем игрушки…</p>
-            </div>
-          ) : visible.length === 0 ? (
-            <p className="py-12 text-center text-muted-foreground">
-              Ничего не нашлось. Попробуйте иначе.
-            </p>
-          ) : (
-            <ul className="grid grid-cols-2 gap-2 sm:grid-cols-3 sm:gap-4 md:grid-cols-4">
-              {visible.map((product) => (
-                <li key={product.id}>
-                  <ProductCard
-                    product={product}
-                    quantity={cart[product.id] ?? 0}
-                    onQuantityChange={(next) => setQuantity(product.id, next)}
+              <div className="flex gap-2">
+                <div className="relative min-w-0 flex-1">
+                  <SearchIcon className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-muted-foreground" />
+                  <Input
+                    type="search"
+                    placeholder="Поиск"
+                    aria-label="Поиск по названию"
+                    value={query}
+                    onChange={(event) => setQuery(event.target.value)}
+                    className="pl-9"
                   />
-                </li>
-              ))}
-            </ul>
-          )}
+                </div>
+                <NativeSelect
+                  aria-label="Сортировка"
+                  value={sort}
+                  onChange={(event) => setSort(event.target.value as Sort)}
+                  className="w-[52%] md:w-44"
+                >
+                  {Object.entries(sortOptions).map(([value, label]) => (
+                    <NativeSelectOption key={value} value={value}>
+                      {label}
+                    </NativeSelectOption>
+                  ))}
+                </NativeSelect>
+              </div>
+            </div>
+
+            {/* Минимальная высота не даёт подвалу прыгать, пока грузится каталог */}
+            <TabsContent value={category} tabIndex={-1} className="min-h-[70svh] text-base">
+              {failed ? (
+                <div role="alert" className="grid justify-items-center gap-4 py-12">
+                  <p>Не удалось загрузить каталог.</p>
+                  <Button
+                    onClick={() => {
+                      setFailed(false)
+                      setAttempt((n) => n + 1)
+                    }}
+                  >
+                    Повторить
+                  </Button>
+                </div>
+              ) : !products ? (
+                <div className="grid justify-items-center gap-4 py-12 text-muted-foreground">
+                  <Spinner className="size-8" aria-label="Загрузка каталога" />
+                  <p>Распаковываем игрушки…</p>
+                </div>
+              ) : visible.length === 0 ? (
+                <p className="py-12 text-center text-muted-foreground">
+                  Ничего не нашлось. Попробуйте иначе.
+                </p>
+              ) : (
+                <ul className="grid grid-cols-2 gap-2 sm:grid-cols-3 sm:gap-4 md:grid-cols-4">
+                  {visible.map((product) => (
+                    <li key={product.id}>
+                      <ProductCard
+                        product={product}
+                        quantity={cart[product.id] ?? 0}
+                        onQuantityChange={(next) => setQuantity(product.id, next)}
+                      />
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </TabsContent>
+          </Tabs>
         </main>
       </div>
 
@@ -186,13 +209,17 @@ function App() {
         Ёлкино — демонстрационный магазин новогодних игрушек
       </footer>
 
-      <CartDrawer
-        open={cartOpen}
-        lines={lines}
-        onClose={() => setCartOpen(false)}
-        onQuantityChange={setQuantity}
-        onOrdered={clear}
-      />
+      {cartMounted && (
+        <Suspense fallback={null}>
+          <CartDrawer
+            open={cartOpen}
+            lines={lines}
+            onClose={() => setCartOpen(false)}
+            onQuantityChange={setQuantity}
+            onOrdered={clear}
+          />
+        </Suspense>
+      )}
     </>
   )
 }

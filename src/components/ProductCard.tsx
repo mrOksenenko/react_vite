@@ -32,9 +32,9 @@ export function ProductCard({ product, quantity, onQuantityChange }: Props) {
       </div>
 
       <CardHeader className="flex-1 gap-1 p-3 sm:p-4">
-        <h3 className="text-sm leading-snug font-medium sm:text-base">
+        <h2 className="text-sm leading-snug font-medium sm:text-base">
           {product.name}
-        </h3>
+        </h2>
         <CardDescription className="text-xs sm:text-sm">
           {product.description}
         </CardDescription>
