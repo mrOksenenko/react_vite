@@ -1,4 +1,4 @@
-import { SearchIcon, ShoppingCartIcon, TreePineIcon } from 'lucide-react'
+import { MessageCircleIcon, SearchIcon, ShoppingCartIcon, TreePineIcon } from 'lucide-react'
 import { lazy, Suspense, useEffect, useState } from 'react'
 import {
   categories,
@@ -24,6 +24,12 @@ const CartDrawer = lazy(() =>
   loadCartDrawer().then((module) => ({ default: module.CartDrawer })),
 )
 
+// Консультант тоже нужен не сразу
+const loadConsultant = () => import('./components/Consultant')
+const Consultant = lazy(() =>
+  loadConsultant().then((module) => ({ default: module.Consultant })),
+)
+
 const sortOptions = {
   popular: 'Популярные',
   cheap: 'Подешевле',
@@ -42,6 +48,8 @@ function App() {
   const [sort, setSort] = useState<Sort>('popular')
   const [cartOpen, setCartOpen] = useState(false)
   const [cartMounted, setCartMounted] = useState(false)
+  const [consultantOpen, setConsultantOpen] = useState(false)
+  const [consultantMounted, setConsultantMounted] = useState(false)
   const { cart, setQuantity, clear } = useCart()
 
   // Код корзины подтягиваем заранее, как только палец или курсор потянулись к кнопке
@@ -50,6 +58,11 @@ function App() {
   const openCart = () => {
     setCartMounted(true)
     setCartOpen(true)
+  }
+
+  const openConsultant = () => {
+    setConsultantMounted(true)
+    setConsultantOpen(true)
   }
 
   useEffect(() => {
@@ -74,15 +87,26 @@ function App() {
     <>
       <header className="sticky top-0 z-40 border-b bg-background/95 pt-[env(safe-area-inset-top)] backdrop-blur supports-backdrop-filter:bg-background/60">
         <div className="mx-auto flex h-14 max-w-300 items-center justify-between gap-2 px-3 sm:px-4">
-          <a href="/" className="flex items-center gap-2 font-semibold whitespace-nowrap">
+          <a href="/" aria-label="Ёлкино" className="flex items-center gap-2 font-semibold whitespace-nowrap">
             <span className="grid size-7 place-items-center rounded-md bg-primary text-primary-foreground">
               <TreePineIcon className="size-4" />
             </span>
-            Ёлкино
+            {/* На самых узких экранах остаётся только значок: иначе не помещается кнопка «Консультант» */}
+            <span className="max-[359px]:hidden">Ёлкино</span>
           </a>
 
           <div className="flex items-center gap-2">
             <ThemeSwitch mode={mode} onChange={chooseTheme} />
+            <Button
+              variant="outline"
+              onClick={openConsultant}
+              onPointerEnter={() => void loadConsultant()}
+              onFocus={() => void loadConsultant()}
+              onTouchStart={() => void loadConsultant()}
+            >
+              <MessageCircleIcon />
+              Консультант
+            </Button>
             <Button
               variant="outline"
               size="icon"
@@ -214,6 +238,12 @@ function App() {
       <footer className="border-t px-4 py-6 pb-[calc(env(safe-area-inset-bottom)+1.5rem)] text-center text-sm text-muted-foreground">
         Ёлкино — демонстрационный магазин новогодних игрушек
       </footer>
+
+      {consultantMounted && (
+        <Suspense fallback={null}>
+          <Consultant open={consultantOpen} onClose={() => setConsultantOpen(false)} />
+        </Suspense>
+      )}
 
       {cartMounted && (
         <Suspense fallback={null}>

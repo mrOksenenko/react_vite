@@ -17,7 +17,9 @@
 
 - `shared/catalog.ts` — товары, цены (в тенге) и стоимость доставки
 - `src/` — сайт на React; компоненты shadcn/ui в `src/components/ui`, цвета и тёмная тема в `src/index.css`
-- `worker/index.ts` — API: `GET /api/products`, `POST /api/orders`
+- `worker/index.ts` — API: `GET /api/products`, `POST /api/orders`, `POST /api/consultant`
+- `worker/consultant.ts` — ИИ-консультант: модель `@cf/google/gemma-4-26b-a4b-it` (Workers AI, binding `AI`) сама вызывает функцию `find_products`, код проверяет её аргументы и ищет по каталогу; локально binding ходит в настоящий Cloudflare (`dev: { remote: true }`)
+- `shared/consultant.ts` — лимит вопроса (500 символов) и формат журнала вызовов
 - `cloudflare.config.ts` — настройки Cloudflare
 
 ## Цены

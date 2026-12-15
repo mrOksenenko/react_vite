@@ -1,3 +1,4 @@
+import type { ConsultantResponse } from '../shared/consultant'
 import type { OrderRequest, OrderResponse, Product } from '../shared/catalog'
 
 export async function fetchProducts(): Promise<Product[]> {
@@ -20,6 +21,24 @@ export async function createOrder(order: OrderRequest): Promise<OrderResponse> {
       error?: string
     } | null
     throw new Error(body?.error ?? 'Не удалось оформить заказ')
+  }
+  return response.json()
+}
+
+export async function askConsultant(question: string): Promise<ConsultantResponse> {
+  const response = await fetch('/api/consultant', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ question }),
+  }).catch(() => {
+    throw new Error('Нет связи с сервером. Попробуйте ещё раз.')
+  })
+
+  if (!response.ok) {
+    const body = (await response.json().catch(() => null)) as {
+      error?: string
+    } | null
+    throw new Error(body?.error ?? 'Консультант не ответил')
   }
   return response.json()
 }

@@ -1,3 +1,4 @@
+import { handleConsultant } from './consultant'
 import {
   MAX_QUANTITY,
   deliveryPrice,
@@ -69,7 +70,7 @@ async function createOrder(request: Request) {
 }
 
 export default {
-  fetch(request) {
+  fetch(request, env) {
     const { pathname } = new URL(request.url)
 
     if (pathname === '/api/products' && request.method === 'GET') {
@@ -78,6 +79,10 @@ export default {
 
     if (pathname === '/api/orders' && request.method === 'POST') {
       return createOrder(request)
+    }
+
+    if (pathname === '/api/consultant' && request.method === 'POST') {
+      return handleConsultant(request, env)
     }
 
     return error('Не найдено', 404)

@@ -1,4 +1,4 @@
-import { defineConfig } from 'cf/config'
+import { bindings, defineConfig } from 'cf/config'
 import * as entrypoint from './worker/index.ts' with { type: 'cf-worker' }
 
 export default defineConfig({
@@ -11,6 +11,10 @@ export default defineConfig({
     },
     observability: {
       enabled: true,
+    },
+    env: {
+      // Workers AI для консультанта; локально ходит в настоящий Cloudflare
+      AI: bindings.ai({ dev: { remote: true } }),
     },
   },
 })
