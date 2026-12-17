@@ -1,4 +1,5 @@
 import { handleConsultant } from './consultant'
+import { handleOrderConfirm } from './order'
 import {
   MAX_QUANTITY,
   deliveryPrice,
@@ -83,6 +84,10 @@ export default {
 
     if (pathname === '/api/consultant' && request.method === 'POST') {
       return handleConsultant(request, env)
+    }
+
+    if (pathname === '/api/consultant/order' && request.method === 'POST') {
+      return handleOrderConfirm(request)
     }
 
     return error('Не найдено', 404)

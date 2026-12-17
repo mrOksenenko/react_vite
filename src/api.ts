@@ -1,4 +1,5 @@
 import type { ConsultantResponse } from '../shared/consultant'
+import type { ConfirmItem, ConfirmedOrder } from '../shared/order'
 import type { OrderRequest, OrderResponse, Product } from '../shared/catalog'
 
 export async function fetchProducts(): Promise<Product[]> {
@@ -39,6 +40,25 @@ export async function askConsultant(question: string): Promise<ConsultantRespons
       error?: string
     } | null
     throw new Error(body?.error ?? 'Консультант не ответил')
+  }
+  return response.json()
+}
+
+/** Подтверждение черновика: шлём только id и количество, сумму сервер считает сам. */
+export async function confirmDraft(items: ConfirmItem[]): Promise<ConfirmedOrder> {
+  const response = await fetch('/api/consultant/order', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ items }),
+  }).catch(() => {
+    throw new Error('Нет связи с сервером. Попробуйте ещё раз.')
+  })
+
+  if (!response.ok) {
+    const body = (await response.json().catch(() => null)) as {
+      error?: string
+    } | null
+    throw new Error(body?.error ?? 'Не удалось подтвердить заказ')
   }
   return response.json()
 }

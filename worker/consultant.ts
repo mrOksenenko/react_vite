@@ -4,12 +4,15 @@ import {
   type ConsultantResponse,
   type ToolCallLog,
 } from '../shared/consultant'
+import type { OrderDraft } from '../shared/order'
+import { prepareOrder } from './order'
 
 // Бесплатная модель Workers AI. Другую не подставлять: часть моделей платные.
 const MODEL = '@cf/google/gemma-4-26b-a4b-it'
 
 // Сколько раз можно обратиться к модели за один вопрос и сколько вызовов принять за раз
-const MAX_ROUNDS = 3
+// find_products, потом prepare_order и последний круг для ответа без функций
+const MAX_ROUNDS = 4
 const MAX_CALLS_PER_ROUND = 3
 
 const SYSTEM_PROMPT = `Ты — консультант интернет-магазина новогодних игрушек «Ёлкино». Отвечай по-русски, коротко и дружелюбно.
@@ -19,10 +22,12 @@ const SYSTEM_PROMPT = `Ты — консультант интернет-мага
 На приветствия отвечай без вызова функции. На любой вопрос о товарах, ценах, категориях, подарке или бюджете СНАЧАЛА вызови find_products, и только потом отвечай.
 Пиши простым текстом без markdown: без звёздочек, решёток и обратных кавычек. Список — каждый товар с новой строки через «—».
 Время, дату и день недели бери ТОЛЬКО из результата функции get_time: на вопрос о времени СНАЧАЛА вызови её и не угадывай.
+Ты не оформляешь заказы. Функция prepare_order только готовит черновик по названиям и количеству товаров. После неё скажи, что черновик готов и покупатель сам подтвердит его кнопкой «Подтвердить» под ответом. Функции подтверждения у тебя нет: никогда не говори, что заказ оформлен, принят или отправлен. Сумму и цены заказа называй только из ответа prepare_order. Названия товаров для заказа бери из find_products; если не знаешь точное название, сначала вызови find_products. Кнопка «Подтвердить» появляется на сайте только вместе с черновиком из prepare_order. Если черновика сейчас нет, не отсылай к кнопке: попроси назвать товары и количество.
 Ответ — не больше 3–4 коротких строк, без вступлений и пересказа вопроса.`
 
 const FIND_PRODUCTS = 'find_products'
 const GET_TIME = 'get_time'
+const PREPARE_ORDER = 'prepare_order'
 // Магазин считает в тенге, поэтому по умолчанию время Алматы
 const DEFAULT_TIMEZONE = 'Asia/Almaty'
 
@@ -65,6 +70,35 @@ const tools = [
             description: 'Часовой пояс IANA, например Asia/Almaty или Europe/Moscow',
           },
         },
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: PREPARE_ORDER,
+      // Описание дано владельцем магазина: менять нельзя, опечатка сохранена
+      description: 'собирать заказ по кретериям клиента и собирать заказ',
+      parameters: {
+        type: 'object',
+        properties: {
+          items: {
+            type: 'array',
+            description: 'Товары заказа',
+            items: {
+              type: 'object',
+              properties: {
+                name: { type: 'string', description: 'Название товара из каталога' },
+                quantity: {
+                  type: 'integer',
+                  description: 'Количество штук, целое число от 1 до 20',
+                },
+              },
+              required: ['name', 'quantity'],
+            },
+          },
+        },
+        required: ['items'],
       },
     },
   },
@@ -179,6 +213,8 @@ function runToolCall(call: ToolCall): {
   args: Record<string, unknown> | null
   result: unknown
   log: ToolCallLog
+  /** Черновик, если это успешный prepare_order */
+  draft?: OrderDraft
 } {
   const name = typeof call.function?.name === 'string' ? call.function.name : '?'
   const rawArguments = call.function?.arguments
@@ -208,8 +244,30 @@ function runToolCall(call: ToolCall): {
     }
   }
 
+  if (name === PREPARE_ORDER) {
+    const prepared = prepareOrder(args)
+    if (prepared.error !== undefined) {
+      return {
+        args,
+        result: { error: prepared.error },
+        log: { name, args, error: prepared.error },
+      }
+    }
+    const { draft } = prepared
+    return {
+      args,
+      result: prepared.forModel,
+      draft,
+      log: {
+        name,
+        args,
+        result: `черновик: ${draft.lines.length} поз., итого ${draft.total.toLocaleString('ru-RU')} ₸, заказ не оформлен`,
+      },
+    }
+  }
+
   if (name !== FIND_PRODUCTS) {
-    const error = `Неизвестная функция. Доступны: ${FIND_PRODUCTS}, ${GET_TIME}`
+    const error = `Неизвестная функция. Доступны: ${FIND_PRODUCTS}, ${GET_TIME}, ${PREPARE_ORDER}`
     return { args, result: { error }, log: { name, args, error } }
   }
 
@@ -239,6 +297,20 @@ interface ModelMessage {
 const PRICE_IN_TEXT = /\d\s*(₸|тенге|тг\b)/i
 const TIME_IN_TEXT = /\b([01]?\d|2[0-3]):[0-5]\d\b/
 
+// Слова «заказ оформлен/принят»: модель не может оформлять заказ, это делает кнопка на сайте
+const ORDER_CLAIM =
+  /заказ\S*\s+(?:уже\s+|успешно\s+)?(?:оформлен|принят|размещ[её]н|отправлен|создан|подтвержд[её]н)|(?:оформил[аи]?|принял[аи]?|разместил[аи]?|создал[аи]?)\s+(?:ваш\s+)?заказ|заказ\s*(?:№|#)/i
+
+// «Черновик готов» или отсылка к кнопке без черновика: на экране ничего этого нет
+const DRAFT_CLAIM = /черновик\w*\s+(?:заказа\s+)?готов|кнопк\w*\s+[«"]?подтвердить/i
+
+/** Сайт показывает простой текст, а модель иногда всё же ставит markdown */
+function cleanAnswer(content: unknown): string {
+  return typeof content === 'string'
+    ? content.replace(/\*\*|__|`/g, '').replace(/^\s*\*\s+/gm, '— ').trim()
+    : ''
+}
+
 /**
  * «Размышления» модели занимают почти всё время ответа, поэтому по умолчанию они
  * выключены. Но без них модель иногда пропускает вызов функции и выдумывает товары или время:
@@ -262,6 +334,8 @@ async function consult(env: Env, question: string): Promise<ConsultantResponse> 
     { role: 'user', content: question },
   ]
   const calls: ToolCallLog[] = []
+  // Последний черновик: если prepare_order вызвали снова и он не прошёл, черновика нет
+  let draft: OrderDraft | undefined
 
   for (let round = 0; round < MAX_ROUNDS; round++) {
     // В последнем круге функцию не даём: нужен готовый ответ
@@ -287,11 +361,19 @@ async function consult(env: Env, question: string): Promise<ConsultantResponse> 
       : []
 
     if (requested.length === 0) {
-      // Сайт показывает простой текст, а модель иногда всё же ставит markdown
-      const answer =
-        typeof message.content === 'string'
-          ? message.content.replace(/\*\*|__|`/g, '').replace(/^\s*\*\s+/gm, '— ').trim()
-          : ''
+      let answer = cleanAnswer(message.content)
+      // Заказ оформляется только кнопкой на сайте, а кнопка есть только у черновика
+      const misleading = (text: string) =>
+        ORDER_CLAIM.test(text) || (!draft && DRAFT_CLAIM.test(text))
+      if (misleading(answer)) {
+        console.log(JSON.stringify({ consultant: 'retry', reason: 'order or draft claimed by model' }))
+        answer = cleanAnswer((await ask(env, messages, false, true)).content)
+        if (misleading(answer)) {
+          answer = draft
+            ? 'Черновик заказа готов. Проверьте его ниже и нажмите «Подтвердить», если всё верно.'
+            : 'Черновика пока нет. Напишите, какие товары и сколько штук заказать, и я его подготовлю. Заказ оформляется на сайте кнопкой «Подтвердить» под черновиком.'
+        }
+      }
       console.log(
         JSON.stringify({
           consultant: 'done',
@@ -302,6 +384,7 @@ async function consult(env: Env, question: string): Promise<ConsultantResponse> 
       )
       return {
         answer: answer || 'Не получилось ответить. Переформулируйте вопрос.',
+        ...(draft ? { draft } : {}),
         calls,
       }
     }
@@ -310,8 +393,9 @@ async function consult(env: Env, question: string): Promise<ConsultantResponse> 
     const results: Message[] = []
     requested.forEach((call, index) => {
       const id = typeof call.id === 'string' && call.id ? call.id : `call_${round}_${index}`
-      const { args, result, log } = runToolCall(call)
+      const { args, result, log, draft: prepared } = runToolCall(call)
       calls.push(log)
+      if (log.name === PREPARE_ORDER) draft = prepared
       // Что модель попросила и что вернул код: видно в логах Worker
       console.log(JSON.stringify({ consultant: 'call', ...log }))
       echoed.push({

@@ -18,6 +18,7 @@ import { Spinner } from '@/components/ui/spinner'
 import { Textarea } from '@/components/ui/textarea'
 import { useMediaQuery } from '@/hooks/use-media-query'
 import { askConsultant } from '../api'
+import { OrderDraftCard } from './OrderDraftCard'
 
 interface Props {
   open: boolean
@@ -142,6 +143,8 @@ export function Consultant({ open, onClose }: Props) {
             <section className="grid gap-3" aria-live="polite">
               <p className="text-xs text-muted-foreground">Вопрос: {asked}</p>
               <p className="text-base leading-relaxed whitespace-pre-wrap">{reply.answer}</p>
+
+              {reply.draft && <OrderDraftCard draft={reply.draft} />}
 
               <div className="grid gap-2 border-t pt-3">
                 <h3 className="text-sm font-medium">Журнал</h3>

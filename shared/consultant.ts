@@ -1,5 +1,7 @@
 // Общее для сайта и Worker: ограничения и формат ответа консультанта.
 
+import type { OrderDraft } from './order'
+
 export const MAX_QUESTION_LENGTH = 500
 
 /** Что модель попросила вызвать и что вернул наш код. */
@@ -20,6 +22,8 @@ export interface ToolCallLog {
 
 export interface ConsultantResponse {
   answer: string
+  /** Черновик заказа, если модель его подготовила. Заказ ещё не оформлен. */
+  draft?: OrderDraft
   /** Пустой список — модель не вызывала функцию */
   calls: ToolCallLog[]
 }
