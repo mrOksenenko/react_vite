@@ -23,6 +23,8 @@ import { OrderDraftCard } from './OrderDraftCard'
 interface Props {
   open: boolean
   onClose: () => void
+  /** Подтверждённый черновик: положить его товары в корзину сайта */
+  onAddToCart: (items: { id: string; quantity: number }[]) => void
 }
 
 function CallLine({ call }: { call: ToolCallLog }) {
@@ -50,7 +52,7 @@ function CallLine({ call }: { call: ToolCallLog }) {
   )
 }
 
-export function Consultant({ open, onClose }: Props) {
+export function Consultant({ open, onClose, onAddToCart }: Props) {
   // На телефоне шторка выезжает снизу, на широком экране — справа
   const wide = useMediaQuery('(min-width: 640px)')
   const [question, setQuestion] = useState('')
@@ -144,7 +146,7 @@ export function Consultant({ open, onClose }: Props) {
               <p className="text-xs text-muted-foreground">Вопрос: {asked}</p>
               <p className="text-base leading-relaxed whitespace-pre-wrap">{reply.answer}</p>
 
-              {reply.draft && <OrderDraftCard draft={reply.draft} />}
+              {reply.draft && <OrderDraftCard draft={reply.draft} onAddToCart={onAddToCart} />}
 
               <div className="grid gap-2 border-t pt-3">
                 <h3 className="text-sm font-medium">Журнал</h3>

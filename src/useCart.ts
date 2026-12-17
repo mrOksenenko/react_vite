@@ -42,7 +42,18 @@ export function useCart() {
     })
   }, [])
 
+  /** Добавляет товары к тому, что уже лежит в корзине (количество складывается). */
+  const addItems = useCallback((items: { id: string; quantity: number }[]) => {
+    setCart((current) => {
+      const next = { ...current }
+      for (const { id, quantity } of items) {
+        next[id] = Math.min((next[id] ?? 0) + quantity, MAX_QUANTITY)
+      }
+      return next
+    })
+  }, [])
+
   const clear = useCallback(() => setCart({}), [])
 
-  return { cart, setQuantity, clear }
+  return { cart, setQuantity, addItems, clear }
 }

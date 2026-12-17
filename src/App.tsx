@@ -50,7 +50,7 @@ function App() {
   const [cartMounted, setCartMounted] = useState(false)
   const [consultantOpen, setConsultantOpen] = useState(false)
   const [consultantMounted, setConsultantMounted] = useState(false)
-  const { cart, setQuantity, clear } = useCart()
+  const { cart, setQuantity, addItems, clear } = useCart()
 
   // Код корзины подтягиваем заранее, как только палец или курсор потянулись к кнопке
   const prefetchCart = () => void loadCartDrawer()
@@ -241,7 +241,11 @@ function App() {
 
       {consultantMounted && (
         <Suspense fallback={null}>
-          <Consultant open={consultantOpen} onClose={() => setConsultantOpen(false)} />
+          <Consultant
+            open={consultantOpen}
+            onClose={() => setConsultantOpen(false)}
+            onAddToCart={addItems}
+          />
         </Suspense>
       )}
 

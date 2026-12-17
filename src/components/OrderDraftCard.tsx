@@ -17,7 +17,13 @@ import { formatPrice } from '../format'
 type State = 'draft' | 'sending' | 'cancelled'
 
 /** Черновик заказа от консультанта. Заказ создаётся только кнопкой «Подтвердить». */
-export function OrderDraftCard({ draft }: { draft: OrderDraft }) {
+export function OrderDraftCard({
+  draft,
+  onAddToCart,
+}: {
+  draft: OrderDraft
+  onAddToCart: (items: { id: string; quantity: number }[]) => void
+}) {
   const [state, setState] = useState<State>('draft')
   const [order, setOrder] = useState<ConfirmedOrder | null>(null)
   const [error, setError] = useState('')
@@ -26,11 +32,10 @@ export function OrderDraftCard({ draft }: { draft: OrderDraft }) {
     setState('sending')
     setError('')
     try {
-      setOrder(
-        await confirmDraft(
-          draft.lines.map((line) => ({ id: line.id, quantity: line.quantity })),
-        ),
-      )
+      const items = draft.lines.map((line) => ({ id: line.id, quantity: line.quantity }))
+      setOrder(await confirmDraft(items))
+      // Заказ принят сервером: кладём те же товары в корзину сайта
+      onAddToCart(items)
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : 'Что-то пошло не так')
       setState('draft')
@@ -53,6 +58,7 @@ export function OrderDraftCard({ draft }: { draft: OrderDraft }) {
           <p>
             Сумма: <strong>{formatPrice(order.total)}</strong>
           </p>
+          <p>Товары добавлены в корзину.</p>
           <p className="text-xs text-muted-foreground">
             Это демо: заказ нигде не сохранён, оплата не списывается.
           </p>
