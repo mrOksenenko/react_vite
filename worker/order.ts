@@ -6,6 +6,7 @@ import {
   type DraftItem,
   type OrderDraft,
 } from '../shared/order'
+import { sendOrderToTelegram, type TelegramEnv } from './telegram'
 
 function isPlainObject(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
@@ -136,9 +137,9 @@ function fail(message: string) {
 
 /**
  * Подтверждение заказа: сайт присылает только id и количество. Товары проверяются
- * заново и сумма считается заново. Демо: заказ никуда не сохраняется.
+ * заново и сумма считается заново. Заказ уходит в группу Telegram, больше он нигде не хранится.
  */
-export async function handleOrderConfirm(request: Request) {
+export async function handleOrderConfirm(request: Request, env: TelegramEnv, ctx: ExecutionContext) {
   const text = await request.text()
   let items: unknown
   try {
@@ -168,5 +169,13 @@ export async function handleOrderConfirm(request: Request) {
     orderId: crypto.randomUUID().slice(0, 8).toUpperCase(),
     total: buildDraft(checked).total,
   }
+  ctx.waitUntil(
+    sendOrderToTelegram(env, {
+      orderId: order.orderId,
+      total: order.total,
+      source: 'консультант на сайте',
+      lines: checked.map(({ product, quantity }) => ({ id: product.id, quantity })),
+    }),
+  )
   return Response.json(order, { status: 201 })
 }

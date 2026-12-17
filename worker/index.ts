@@ -1,5 +1,6 @@
 import { handleConsultant } from './consultant'
 import { handleOrderConfirm } from './order'
+import { sendOrderToTelegram, type TelegramEnv } from './telegram'
 import {
   MAX_QUANTITY,
   deliveryPrice,
@@ -42,7 +43,7 @@ function subtotalOf(items: unknown): number | null {
   return subtotal
 }
 
-async function createOrder(request: Request) {
+async function createOrder(request: Request, env: TelegramEnv, ctx: ExecutionContext) {
   let body: Record<string, unknown>
   try {
     body = Object(await request.json())
@@ -62,16 +63,31 @@ async function createOrder(request: Request) {
   const subtotal = subtotalOf(body.items)
   if (subtotal === null) return error('Проверьте состав корзины')
 
-  // Демо: заказ проверяется, но пока никуда не сохраняется.
+  // Заказ проверяется и уходит в группу Telegram, больше он нигде не хранится.
   const order: OrderResponse = {
     orderId: crypto.randomUUID().slice(0, 8).toUpperCase(),
     total: subtotal + deliveryPrice(subtotal),
   }
+
+  // Заказ уходит в группу Telegram; ответ покупателю от этого не задерживается.
+  ctx.waitUntil(
+    sendOrderToTelegram(env, {
+      orderId: order.orderId,
+      total: order.total,
+      source: 'корзина на сайте',
+      lines: (body.items as { id: string; quantity: number }[]).map(({ id, quantity }) => ({ id, quantity })),
+      customer: {
+        name: (body.name as string).trim(),
+        phone: (body.phone as string).trim(),
+        address: (body.address as string).trim(),
+      },
+    }),
+  )
   return Response.json(order, { status: 201 })
 }
 
 export default {
-  fetch(request, env) {
+  fetch(request, env, ctx): Response | Promise<Response> {
     const { pathname } = new URL(request.url)
 
     if (pathname === '/api/products' && request.method === 'GET') {
@@ -79,7 +95,7 @@ export default {
     }
 
     if (pathname === '/api/orders' && request.method === 'POST') {
-      return createOrder(request)
+      return createOrder(request, env, ctx)
     }
 
     if (pathname === '/api/consultant' && request.method === 'POST') {
@@ -87,7 +103,7 @@ export default {
     }
 
     if (pathname === '/api/consultant/order' && request.method === 'POST') {
-      return handleOrderConfirm(request)
+      return handleOrderConfirm(request, env, ctx)
     }
 
     return error('Не найдено', 404)
