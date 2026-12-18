@@ -149,11 +149,20 @@ export const products: Product[] = [
 ]
 
 export const MAX_QUANTITY = 99
+/** Правило магазина: на сайте один заказ не дороже этой суммы за товары, в тенге */
+export const MAX_ORDER_SUBTOTAL = 100000
 export const DELIVERY_PRICE = 2100
 export const FREE_DELIVERY_FROM = 18000
 
 export function deliveryPrice(subtotal: number) {
   return subtotal >= FREE_DELIVERY_FROM ? 0 : DELIVERY_PRICE
+}
+
+/** Текст отказа, если сумма товаров больше лимита; иначе null. */
+export function orderLimitError(subtotal: number): string | null {
+  if (subtotal <= MAX_ORDER_SUBTOTAL) return null
+  const money = (value: number) => `${value.toLocaleString('ru-RU')} ₸`
+  return `Заказ на сайте не может быть дороже ${money(MAX_ORDER_SUBTOTAL)}, а здесь товаров на ${money(subtotal)}. Уменьшите количество`
 }
 
 export interface OrderItem {

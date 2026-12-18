@@ -1,4 +1,4 @@
-import { products, type Product } from '../shared/catalog'
+import { orderLimitError, products, type Product } from '../shared/catalog'
 import {
   MAX_DRAFT_QUANTITY,
   buildDraft,
@@ -112,6 +112,8 @@ export function prepareOrder(args: Record<string, unknown>): PrepareResult {
   if (!Array.isArray(merged)) return merged
 
   const draft = buildDraft(merged)
+  const overLimit = orderLimitError(draft.subtotal)
+  if (overLimit) return { error: overLimit }
   return {
     draft,
     forModel: {
@@ -164,9 +166,13 @@ export async function handleOrderConfirm(request: Request) {
     checked.push({ product, quantity: item.quantity })
   }
 
+  const draft = buildDraft(checked)
+  const overLimit = orderLimitError(draft.subtotal)
+  if (overLimit) return fail(overLimit)
+
   const order: ConfirmedOrder = {
     orderId: crypto.randomUUID().slice(0, 8).toUpperCase(),
-    total: buildDraft(checked).total,
+    total: draft.total,
   }
   return Response.json(order, { status: 201 })
 }

@@ -3,6 +3,7 @@ import { handleOrderConfirm } from './order'
 import {
   MAX_QUANTITY,
   deliveryPrice,
+  orderLimitError,
   products,
   type OrderResponse,
 } from '../shared/catalog'
@@ -61,6 +62,8 @@ async function createOrder(request: Request) {
 
   const subtotal = subtotalOf(body.items)
   if (subtotal === null) return error('Проверьте состав корзины')
+  const overLimit = orderLimitError(subtotal)
+  if (overLimit) return error(overLimit)
 
   // Демо: заказ проверяется, но пока никуда не сохраняется.
   const order: OrderResponse = {
