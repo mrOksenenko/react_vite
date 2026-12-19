@@ -1,4 +1,4 @@
-import type { ConsultantResponse } from '../shared/consultant'
+import type { ConsultantResponse, HistoryMessage } from '../shared/consultant'
 import type { ConfirmItem, ConfirmedOrder } from '../shared/order'
 import type { OrderRequest, OrderResponse, Product } from '../shared/catalog'
 
@@ -26,11 +26,14 @@ export async function createOrder(order: OrderRequest): Promise<OrderResponse> {
   return response.json()
 }
 
-export async function askConsultant(question: string): Promise<ConsultantResponse> {
+export async function askConsultant(
+  question: string,
+  history: HistoryMessage[],
+): Promise<ConsultantResponse> {
   const response = await fetch('/api/consultant', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ question }),
+    body: JSON.stringify({ question, history }),
   }).catch(() => {
     throw new Error('Нет связи с сервером. Попробуйте ещё раз.')
   })

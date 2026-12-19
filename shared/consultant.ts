@@ -1,8 +1,29 @@
 // Общее для сайта и Worker: ограничения и формат ответа консультанта.
 
-import type { OrderDraft } from './order'
+import type { ConfirmItem, OrderDraft } from './order'
 
 export const MAX_QUESTION_LENGTH = 500
+
+/** Сколько последних сообщений чата уходит модели: более ранние она не видит */
+export const MAX_HISTORY_MESSAGES = 40
+/** Длиннее этого прошлое сообщение обрезается */
+export const MAX_HISTORY_TEXT = 1500
+
+/** Что стало с черновиком: ждёт кнопки, заменён новым, подтверждён или отменён */
+export const DRAFT_STATUSES = ['pending', 'replaced', 'confirmed', 'cancelled'] as const
+export type DraftStatus = (typeof DRAFT_STATUSES)[number]
+
+/**
+ * Прошлое сообщение того же чата. Историю хранит только вкладка браузера и присылает
+ * с каждым вопросом: на сервере ничего не остаётся, и чаты не могут смешаться.
+ */
+export type HistoryMessage =
+  | { role: 'user'; text: string }
+  | {
+      role: 'assistant'
+      text: string
+      draft?: { items: ConfirmItem[]; status: DraftStatus }
+    }
 
 /** Что модель попросила вызвать и что вернул наш код. */
 export interface ToolCallLog {

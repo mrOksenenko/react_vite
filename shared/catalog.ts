@@ -30,6 +30,8 @@ export interface Product {
   /** Цена в тенге */
   price: number
   shape: Shape
+  /** Цвет словами: по нему консультант подбирает товар */
+  color: string
   colors: [string, string]
   badge?: string
 }
@@ -42,6 +44,7 @@ export const products: Product[] = [
     category: 'balls',
     price: 2300,
     shape: 'ball',
+    color: 'красный',
     colors: ['#ff6b6b', '#a80f2a'],
     badge: 'Хит',
   },
@@ -52,6 +55,7 @@ export const products: Product[] = [
     category: 'balls',
     price: 2700,
     shape: 'striped',
+    color: 'синий с белыми полосами',
     colors: ['#7cc8ff', '#1c5fa8'],
   },
   {
@@ -61,6 +65,7 @@ export const products: Product[] = [
     category: 'balls',
     price: 2500,
     shape: 'dotted',
+    color: 'зелёный в горошек',
     colors: ['#4fd18b', '#0f6b43'],
   },
   {
@@ -70,6 +75,7 @@ export const products: Product[] = [
     category: 'balls',
     price: 3500,
     shape: 'ball',
+    color: 'золотой',
     colors: ['#ffe08a', '#b8790a'],
     badge: 'Новинка',
   },
@@ -80,6 +86,7 @@ export const products: Product[] = [
     category: 'figures',
     price: 3900,
     shape: 'snowman',
+    color: 'белый с красным',
     colors: ['#ffffff', '#d64545'],
   },
   {
@@ -89,6 +96,7 @@ export const products: Product[] = [
     category: 'figures',
     price: 3100,
     shape: 'house',
+    color: 'коричневый',
     colors: ['#d9914f', '#8a4b1f'],
   },
   {
@@ -98,6 +106,7 @@ export const products: Product[] = [
     category: 'figures',
     price: 2900,
     shape: 'tree',
+    color: 'зелёный',
     colors: ['#3fbf74', '#0d5c36'],
   },
   {
@@ -107,6 +116,7 @@ export const products: Product[] = [
     category: 'figures',
     price: 2200,
     shape: 'bell',
+    color: 'золотистый',
     colors: ['#ffd966', '#a66c00'],
   },
   {
@@ -116,6 +126,7 @@ export const products: Product[] = [
     category: 'toppers',
     price: 5300,
     shape: 'star',
+    color: 'золотой',
     colors: ['#fff0a8', '#e0a100'],
     badge: 'Хит',
   },
@@ -126,6 +137,7 @@ export const products: Product[] = [
     category: 'toppers',
     price: 6900,
     shape: 'spire',
+    color: 'красный',
     colors: ['#ff8a8a', '#9c1c35'],
   },
   {
@@ -135,6 +147,7 @@ export const products: Product[] = [
     category: 'garlands',
     price: 5900,
     shape: 'lights',
+    color: 'тёплый жёлтый',
     colors: ['#ffd45c', '#ff7a45'],
   },
   {
@@ -144,6 +157,7 @@ export const products: Product[] = [
     category: 'garlands',
     price: 2000,
     shape: 'beads',
+    color: 'красный',
     colors: ['#ff5d73', '#8f0e2c'],
   },
 ]

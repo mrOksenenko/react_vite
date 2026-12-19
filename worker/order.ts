@@ -42,7 +42,8 @@ function findByName(name: string): { product: Product } | { error: string } {
   // Слова могут идти в другом порядке: «рубиновый шар» вместо «Шар «Рубиновый»»
   const words = wanted.split(' ')
   const similar = products.filter((product) => {
-    const full = normalize(product.name)
+    // Покупатель и модель называют товар и с цветом: «Пика «Классика», красный»
+    const full = normalize(`${product.name} ${product.color}`)
     return words.every((word) => full.includes(word))
   })
   if (similar.length === 1) return { product: similar[0] }

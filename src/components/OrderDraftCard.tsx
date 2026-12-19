@@ -1,5 +1,5 @@
 import { CheckIcon, TriangleAlertIcon } from 'lucide-react'
-import { useState } from 'react'
+import type { DraftStatus } from '../../shared/consultant'
 import type { ConfirmedOrder, OrderDraft } from '../../shared/order'
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
@@ -14,31 +14,41 @@ import { Spinner } from '@/components/ui/spinner'
 import { confirmDraft } from '../api'
 import { formatPrice } from '../format'
 
-type State = 'draft' | 'sending' | 'cancelled'
+/** Состояние черновика хранит чат: карточка исчезает, когда шторка закрыта */
+export interface DraftState {
+  status: DraftStatus
+  sending?: boolean
+  order?: ConfirmedOrder
+  error?: string
+}
 
 /** Черновик заказа от консультанта. Заказ создаётся только кнопкой «Подтвердить». */
 export function OrderDraftCard({
   draft,
+  state,
+  disabled,
+  onChange,
   onAddToCart,
 }: {
   draft: OrderDraft
+  state: DraftState
+  /** Пока консультант отвечает, черновик может смениться: кнопки ждут */
+  disabled: boolean
+  onChange: (next: DraftState) => void
   onAddToCart: (items: { id: string; quantity: number }[]) => void
 }) {
-  const [state, setState] = useState<State>('draft')
-  const [order, setOrder] = useState<ConfirmedOrder | null>(null)
-  const [error, setError] = useState('')
+  const { status, order, error } = state
 
   const confirm = async () => {
-    setState('sending')
-    setError('')
+    onChange({ status: 'pending', sending: true })
     try {
       const items = draft.lines.map((line) => ({ id: line.id, quantity: line.quantity }))
-      setOrder(await confirmDraft(items))
+      onChange({ status: 'confirmed', order: await confirmDraft(items) })
       // Заказ принят сервером: кладём те же товары в корзину сайта
       onAddToCart(items)
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : 'Что-то пошло не так')
-      setState('draft')
+      const message = caught instanceof Error ? caught.message : 'Что-то пошло не так'
+      onChange({ status: 'pending', error: message })
     }
   }
 
@@ -67,15 +77,18 @@ export function OrderDraftCard({
     )
   }
 
-  if (state === 'cancelled') {
+  if (status === 'cancelled' || status === 'replaced') {
     return (
       <Card size="sm" role="status">
-        <CardContent className="text-sm text-muted-foreground">Черновик отменён</CardContent>
+        <CardContent className="text-sm text-muted-foreground">
+          {status === 'cancelled' ? 'Черновик отменён' : 'Черновик заменён новым'}
+        </CardContent>
       </Card>
     )
   }
 
-  const busy = state === 'sending'
+  const busy = state.sending === true
+  const locked = busy || disabled
 
   return (
     <Card size="sm">
@@ -116,15 +129,15 @@ export function OrderDraftCard({
         )}
       </CardContent>
       <CardFooter className="gap-2">
-        <Button className="flex-1" onClick={confirm} disabled={busy}>
+        <Button className="flex-1" onClick={confirm} disabled={locked}>
           {busy && <Spinner />}
           Подтвердить
         </Button>
         <Button
           variant="outline"
           className="flex-1"
-          onClick={() => setState('cancelled')}
-          disabled={busy}
+          onClick={() => onChange({ status: 'cancelled' })}
+          disabled={locked}
         >
           Отменить
         </Button>
