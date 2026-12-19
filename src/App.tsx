@@ -87,7 +87,15 @@ function App() {
     <>
       <header className="sticky top-0 z-40 border-b bg-background/95 pt-[env(safe-area-inset-top)] backdrop-blur supports-backdrop-filter:bg-background/60">
         <div className="mx-auto flex h-14 max-w-300 items-center justify-between gap-2 px-3 sm:px-4">
-          <a href="/" aria-label="Ёлкино" className="flex items-center gap-2 font-semibold whitespace-nowrap">
+          <a
+            href="/"
+            aria-label="Ёлкино"
+            onClick={(event) => {
+              if (event.metaKey || event.ctrlKey || event.shiftKey) return
+              event.preventDefault()
+              window.scrollTo({ top: 0, behavior: 'smooth' })
+            }}
+            className="flex items-center gap-2 font-semibold whitespace-nowrap">
             <span className="grid size-7 place-items-center rounded-md bg-primary text-primary-foreground">
               <TreePineIcon className="size-4" />
             </span>
@@ -244,6 +252,7 @@ function App() {
           <Consultant
             open={consultantOpen}
             onClose={() => setConsultantOpen(false)}
+            onOpen={openConsultant}
             onAddToCart={addItems}
           />
         </Suspense>
