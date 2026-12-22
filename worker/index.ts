@@ -1,6 +1,6 @@
 import { handleConsultant } from './consultant'
 import { handleOrderConfirm } from './order'
-import { handlePhoto, handleTranslate } from './photo'
+import { handleImage, handlePhoto, handleTranslate, handleVersions } from './photo'
 import {
   MAX_QUANTITY,
   deliveryPrice,
@@ -100,6 +100,14 @@ export default {
 
     if (pathname === '/api/photo' && request.method === 'POST') {
       return handlePhoto(request, env)
+    }
+
+    if (pathname === '/api/photo/versions' && request.method === 'GET') {
+      return handleVersions(request, env)
+    }
+
+    if (pathname.startsWith('/api/photo/image/') && request.method === 'GET') {
+      return handleImage(pathname.slice('/api/photo/image/'.length), env)
     }
 
     return error('Не найдено', 404)

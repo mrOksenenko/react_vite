@@ -15,8 +15,21 @@ export interface TranslateResponse {
   english: string
 }
 
-export interface PhotoResponse {
-  /** Картинка в base64 без префикса data: */
-  image: string
+/** Сколько последних версий товара показываем: хватает одной выборки из KV */
+export const MAX_SHOWN_VERSIONS = 30
+
+/** Сохранённая версия фото. Сама картинка лежит отдельно: GET /api/photo/image/:id */
+export interface PhotoVersion {
+  id: string
+  productId: string
+  /** Номер версии внутри товара */
+  number: number
+  /** Промпт по-русски, как его написал владелец */
+  prompt: string
+  /** Перевод, который ушёл в модель */
+  english: string
   mime: string
+  createdAt: number
 }
+
+export const photoImageUrl = (id: string) => `/api/photo/image/${id}`

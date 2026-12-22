@@ -1,9 +1,11 @@
+import { products } from '../shared/catalog'
 import {
   MAX_PHOTO_PROMPT,
   MAX_PHOTO_PROMPT_EN,
   MAX_PHOTO_SOURCE_BYTES,
+  MAX_SHOWN_VERSIONS,
   PHOTO_RESULT_SIZE,
-  type PhotoResponse,
+  type PhotoVersion,
   type TranslateResponse,
 } from '../shared/photo'
 
@@ -21,7 +23,7 @@ function error(message: string, status = 400) {
 }
 
 /** Русский промпт → английский, чтобы картиночная модель поняла его лучше. */
-export async function handleTranslate(request: Request, env: Env) {
+export async function handleTranslate(request: Request, env: Env): Promise<Response> {
   let body: Record<string, unknown>
   try {
     body = Object(await request.json())
@@ -67,7 +69,7 @@ function detectMime(base64: string) {
 }
 
 /** Исходное фото + английский промпт → новая версия фото. */
-export async function handlePhoto(request: Request, env: Env) {
+export async function handlePhoto(request: Request, env: Env): Promise<Response> {
   let input: FormData
   try {
     input = await request.formData()
@@ -77,6 +79,8 @@ export async function handlePhoto(request: Request, env: Env) {
 
   const image = input.get('image')
   const prompt = input.get('prompt')
+  const promptRu = input.get('promptRu')
+  const productId = input.get('productId')
 
   if (typeof image === 'string' || image === null) return error('Нет исходного фото')
   if (image.type !== 'image/png') return error('Исходное фото должно быть PNG')
@@ -85,6 +89,12 @@ export async function handlePhoto(request: Request, env: Env) {
   }
   if (typeof prompt !== 'string' || !prompt.trim()) return error('Нет промпта')
   if (prompt.length > MAX_PHOTO_PROMPT_EN) return error('Промпт слишком длинный')
+  if (typeof promptRu !== 'string' || !promptRu.trim() || promptRu.length > MAX_PHOTO_PROMPT) {
+    return error('Некорректный исходный промпт')
+  }
+  if (typeof productId !== 'string' || !products.some((p) => p.id === productId)) {
+    return error('Неизвестный товар')
+  }
 
   const form = new FormData()
   form.append('prompt', prompt.trim())
@@ -105,10 +115,106 @@ export async function handlePhoto(request: Request, env: Env) {
     const base64 = output.image
     if (!base64) throw new Error('model returned no image')
 
-    const result: PhotoResponse = { image: base64, mime: detectMime(base64) }
-    return Response.json(result)
+    const version = await saveVersion(env, {
+      productId,
+      prompt: promptRu.trim(),
+      english: prompt.trim(),
+      base64,
+    })
+    return Response.json(version)
   } catch (cause) {
     console.error('photo failed', cause)
     return error('Не удалось создать фото. Попробуйте ещё раз или измените промпт.', 502)
   }
+}
+
+// KV: картинка и описание версии лежат в разных ключах.
+// Метаданные ключа ограничены 1 КБ, а промпт с переводом в них не влезет.
+//   img:<id>                              — байты картинки, mime в метаданных
+//   meta:<товар>:<обратное время>:<id>    — JSON PhotoVersion
+// Время записано «наоборот», поэтому list() отдаёт новые версии первыми.
+const imageKey = (id: string) => `img:${id}`
+const metaPrefix = (productId: string) => `meta:${productId}:`
+
+async function saveVersion(
+  env: Env,
+  input: { productId: string; prompt: string; english: string; base64: string },
+): Promise<PhotoVersion> {
+  const id = crypto.randomUUID()
+  const mime = detectMime(input.base64)
+  const bytes = Uint8Array.from(atob(input.base64), (char) => char.charCodeAt(0))
+
+  // Номер = сколько версий у товара уже есть + 1 (удалять версии нельзя, номера не съезжают)
+  let count = 0
+  let cursor: string | undefined
+  do {
+    const page = await env.PHOTOS.list({ prefix: metaPrefix(input.productId), cursor })
+    count += page.keys.length
+    cursor = page.list_complete ? undefined : page.cursor
+  } while (cursor)
+
+  const createdAt = Date.now()
+  const version: PhotoVersion = {
+    id,
+    productId: input.productId,
+    number: count + 1,
+    prompt: input.prompt,
+    english: input.english,
+    mime,
+    createdAt,
+  }
+
+  // Сначала картинка, потом описание: в списке не бывает версий без картинки
+  await env.PHOTOS.put(imageKey(id), bytes, { metadata: { mime } })
+  const reversed = String(9_999_999_999_999 - createdAt).padStart(13, '0')
+  await env.PHOTOS.put(
+    `${metaPrefix(input.productId)}${reversed}:${id}`,
+    JSON.stringify(version),
+  )
+  return version
+}
+
+/** Последние версии одного товара, новые первыми. */
+export async function handleVersions(request: Request, env: Env): Promise<Response> {
+  const productId = new URL(request.url).searchParams.get('productId')
+  if (!products.some((p) => p.id === productId)) return error('Неизвестный товар')
+
+  try {
+    const page = await env.PHOTOS.list({
+      prefix: metaPrefix(productId as string),
+      limit: MAX_SHOWN_VERSIONS,
+    })
+    if (page.keys.length === 0) return Response.json([])
+
+    // Массовое чтение: один запрос к KV вместо тридцати
+    const found = await env.PHOTOS.get<PhotoVersion>(
+      page.keys.map((key) => key.name),
+      'json',
+    )
+    const versions = page.keys.flatMap((key) => found.get(key.name) ?? [])
+    return Response.json(versions)
+  } catch (cause) {
+    console.error('versions failed', cause)
+    return error('Не удалось загрузить версии', 502)
+  }
+}
+
+const ID_PATTERN = /^[0-9a-f-]{36}$/
+
+/** Сама картинка. Версии не меняются, поэтому кэшируем надолго. */
+export async function handleImage(id: string, env: Env): Promise<Response> {
+  if (!ID_PATTERN.test(id)) return error('Не найдено', 404)
+
+  const { value, metadata } = await env.PHOTOS.getWithMetadata<{ mime?: string }>(
+    imageKey(id),
+    'arrayBuffer',
+  )
+  if (!value) return error('Не найдено', 404)
+
+  return new Response(value, {
+    headers: {
+      'Content-Type': metadata?.mime ?? 'image/png',
+      'Cache-Control': 'public, max-age=31536000, immutable',
+    },
+  })
 }

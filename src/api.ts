@@ -1,7 +1,7 @@
 import type { ConsultantResponse, HistoryMessage } from '../shared/consultant'
 import type { ConfirmItem, ConfirmedOrder } from '../shared/order'
 import type { OrderRequest, OrderResponse, Product } from '../shared/catalog'
-import type { PhotoResponse, TranslateResponse } from '../shared/photo'
+import type { PhotoVersion, TranslateResponse } from '../shared/photo'
 
 export async function fetchProducts(): Promise<Product[]> {
   const response = await fetch('/api/products')
@@ -88,14 +88,18 @@ export async function translatePrompt(prompt: string): Promise<string> {
   return ((await response.json()) as TranslateResponse).english
 }
 
-/** Исходное фото и английский промпт → новая версия фото (FLUX.2 klein). */
-export async function generatePhoto(
-  source: Blob,
-  prompt: string,
-): Promise<PhotoResponse> {
+/** Исходное фото и английский промпт → новая версия, уже сохранённая в KV. */
+export async function generatePhoto(input: {
+  source: Blob
+  productId: string
+  prompt: string
+  english: string
+}): Promise<PhotoVersion> {
   const form = new FormData()
-  form.append('image', source, 'source.png')
-  form.append('prompt', prompt)
+  form.append('image', input.source, 'source.png')
+  form.append('productId', input.productId)
+  form.append('promptRu', input.prompt)
+  form.append('prompt', input.english)
 
   const response = await fetch('/api/photo', { method: 'POST', body: form }).catch(
     () => {
@@ -104,5 +108,17 @@ export async function generatePhoto(
   )
 
   if (!response.ok) throw await errorOf(response, 'Не удалось создать фото')
+  return response.json()
+}
+
+/** Сохранённые версии товара, новые первыми. */
+export async function fetchPhotoVersions(productId: string): Promise<PhotoVersion[]> {
+  const response = await fetch(
+    `/api/photo/versions?productId=${encodeURIComponent(productId)}`,
+  ).catch(() => {
+    throw new Error('Нет связи с сервером. Попробуйте ещё раз.')
+  })
+
+  if (!response.ok) throw await errorOf(response, 'Не удалось загрузить версии')
   return response.json()
 }

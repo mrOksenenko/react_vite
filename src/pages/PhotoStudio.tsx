@@ -10,8 +10,10 @@ import { products, type Product } from '../../shared/catalog'
 import {
   MAX_PHOTO_PROMPT,
   PHOTO_SOURCE_SIZE,
+  photoImageUrl,
+  type PhotoVersion,
 } from '../../shared/photo'
-import { generatePhoto, translatePrompt } from '../api'
+import { fetchPhotoVersions, generatePhoto, translatePrompt } from '../api'
 import { ThemeSwitch } from '../components/ThemeSwitch'
 import { ToyArt } from '../components/ToyArt'
 import { Alert, AlertDescription } from '@/components/ui/alert'
@@ -86,9 +88,20 @@ function rasterize(svg: SVGSVGElement): Promise<Blob> {
   })
 }
 
-function base64ToUrl(base64: string, mime: string) {
-  const bytes = Uint8Array.from(atob(base64), (char) => char.charCodeAt(0))
-  return URL.createObjectURL(new Blob([bytes], { type: mime }))
+const extensionOf = (mime: string) => (mime === 'image/jpeg' ? 'jpg' : mime.split('/')[1])
+
+/** Версия из KV уже готова: картинка отдаётся по ссылке на Worker. */
+function fromStored(stored: PhotoVersion): Version {
+  return {
+    id: stored.id,
+    productId: stored.productId,
+    number: stored.number,
+    prompt: stored.prompt,
+    english: stored.english,
+    status: 'done',
+    url: photoImageUrl(stored.id),
+    extension: extensionOf(stored.mime),
+  }
 }
 
 export default function PhotoStudio() {
@@ -97,6 +110,10 @@ export default function PhotoStudio() {
   const [prompt, setPrompt] = useState('')
   const [versions, setVersions] = useState<Version[]>([])
   const [busy, setBusy] = useState(false)
+  // Для каких товаров версии из KV уже загружены, и у каких загрузка упала
+  const [loadedIds, setLoadedIds] = useState<string[]>([])
+  const [loadFailed, setLoadFailed] = useState<string | null>(null)
+  const [loadAttempt, setLoadAttempt] = useState(0)
   const [prepared, setPrepared] = useState<{ productId: string; blob: Blob; url: string } | null>(null)
   const [failedId, setFailedId] = useState<string | null>(null)
   const artRef = useRef<HTMLDivElement>(null)
@@ -106,6 +123,7 @@ export default function PhotoStudio() {
   // Исходник другого товара не показываем, пока не готов свой
   const source = prepared?.productId === productId ? prepared : null
   const sourceFailed = failedId === productId
+  const loadingVersions = !loadedIds.includes(productId) && loadFailed !== productId
   const shown = versions.filter((version) => version.productId === productId)
 
   useEffect(() => {
@@ -113,6 +131,29 @@ export default function PhotoStudio() {
     const urlsToRevoke = urls.current
     return () => urlsToRevoke.forEach((url) => URL.revokeObjectURL(url))
   }, [])
+
+  // Сохранённые версии подгружаем при первом выборе товара
+  useEffect(() => {
+    if (loadedIds.includes(productId)) return
+    let cancelled = false
+    fetchPhotoVersions(productId).then(
+      (stored) => {
+        if (cancelled) return
+        setVersions((list) => {
+          const have = new Set(list.map((version) => version.id))
+          return [...list, ...stored.filter((item) => !have.has(item.id)).map(fromStored)]
+        })
+        setLoadedIds((ids) => [...ids, productId])
+        setLoadFailed(null)
+      },
+      () => !cancelled && setLoadFailed(productId),
+    )
+    return () => {
+      cancelled = true
+    }
+    // loadedIds читаем только как признак «уже загружено»
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [productId, loadAttempt])
 
   // Исходное фото — это рисунок товара, переведённый в PNG
   useEffect(() => {
@@ -149,13 +190,18 @@ export default function PhotoStudio() {
       }
       patch(version.id, { english, status: 'generating', error: undefined })
 
-      const result = await generatePhoto(blob, english)
-      const url = base64ToUrl(result.image, result.mime)
-      urls.current.push(url)
+      const stored = await generatePhoto({
+        source: blob,
+        productId: version.productId,
+        prompt: version.prompt,
+        english,
+      })
+      // Сервер уже сохранил версию в KV и назвал её номер
       patch(version.id, {
         status: 'done',
-        url,
-        extension: result.mime === 'image/jpeg' ? 'jpg' : result.mime.split('/')[1],
+        number: stored.number,
+        url: photoImageUrl(stored.id),
+        extension: extensionOf(stored.mime),
       })
     } catch (cause) {
       patch(version.id, {
@@ -174,7 +220,7 @@ export default function PhotoStudio() {
     const version: Version = {
       id: crypto.randomUUID(),
       productId,
-      number: shown.length + 1,
+      number: Math.max(0, ...shown.map((item) => item.number)) + 1,
       prompt: text,
       status: 'translating',
     }
@@ -286,10 +332,36 @@ export default function PhotoStudio() {
         <section aria-label="Версии" className="grid gap-4">
           <h2 className="text-lg font-semibold">Версии: {product.name}</h2>
 
+          {loadFailed === productId && (
+            <Alert variant="destructive">
+              <TriangleAlertIcon />
+              <AlertDescription className="flex flex-wrap items-center gap-2">
+                Не удалось загрузить сохранённые версии.
+                <Button
+                  variant="outline"
+                  size="sm"
+                  onClick={() => {
+                    setLoadFailed(null)
+                    setLoadAttempt((n) => n + 1)
+                  }}
+                >
+                  Повторить
+                </Button>
+              </AlertDescription>
+            </Alert>
+          )}
+
           {shown.length === 0 ? (
-            <p className="rounded-lg border border-dashed p-6 text-center text-muted-foreground">
-              Версий пока нет. Напишите промпт и нажмите «Создать».
-            </p>
+            loadingVersions ? (
+              <div className="grid justify-items-center gap-3 p-6 text-muted-foreground">
+                <Spinner className="size-6" aria-label="Загружаем версии" />
+                <p>Загружаем версии…</p>
+              </div>
+            ) : (
+              <p className="rounded-lg border border-dashed p-6 text-center text-muted-foreground">
+                Версий пока нет. Напишите промпт и нажмите «Создать».
+              </p>
+            )
           ) : (
             <ul className="grid gap-4 sm:grid-cols-2">
               {shown.map((version) => (
