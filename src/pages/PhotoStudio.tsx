@@ -1,0 +1,380 @@
+import {
+  ArrowLeftIcon,
+  DownloadIcon,
+  RotateCcwIcon,
+  SparklesIcon,
+  TriangleAlertIcon,
+} from 'lucide-react'
+import { useEffect, useRef, useState } from 'react'
+import { products, type Product } from '../../shared/catalog'
+import {
+  MAX_PHOTO_PROMPT,
+  PHOTO_SOURCE_SIZE,
+} from '../../shared/photo'
+import { generatePhoto, translatePrompt } from '../api'
+import { ThemeSwitch } from '../components/ThemeSwitch'
+import { ToyArt } from '../components/ToyArt'
+import { Alert, AlertDescription } from '@/components/ui/alert'
+import { Button } from '@/components/ui/button'
+import { Card, CardContent } from '@/components/ui/card'
+import { Label } from '@/components/ui/label'
+import { NativeSelect, NativeSelectOption } from '@/components/ui/native-select'
+import { Spinner } from '@/components/ui/spinner'
+import { Textarea } from '@/components/ui/textarea'
+import { useTheme } from '../useTheme'
+
+type Status = 'translating' | 'generating' | 'done' | 'error'
+
+interface Version {
+  id: string
+  productId: string
+  /** Номер версии внутри товара */
+  number: number
+  prompt: string
+  english?: string
+  status: Status
+  url?: string
+  extension?: string
+  error?: string
+}
+
+const ideas = [
+  'Чистый белый фон, мягкий студийный свет',
+  'Игрушка на заснеженной ёлке, боке гирлянд',
+  'Яркие блики и чёткие детали, как на каталожном фото',
+]
+
+const statusText: Record<'translating' | 'generating', string> = {
+  translating: 'Переводим промпт на английский…',
+  generating: 'Рисуем новую версию…',
+}
+
+/** SVG-рисунок товара → PNG для модели (вход строго меньше 512×512). */
+function rasterize(svg: SVGSVGElement): Promise<Blob> {
+  const clone = svg.cloneNode(true) as SVGSVGElement
+  clone.setAttribute('width', String(PHOTO_SOURCE_SIZE))
+  clone.setAttribute('height', String(PHOTO_SOURCE_SIZE))
+  clone.setAttribute('xmlns', 'http://www.w3.org/2000/svg')
+
+  const url = URL.createObjectURL(
+    new Blob([new XMLSerializer().serializeToString(clone)], {
+      type: 'image/svg+xml',
+    }),
+  )
+
+  return new Promise((resolve, reject) => {
+    const image = new Image()
+    image.onload = () => {
+      const canvas = document.createElement('canvas')
+      canvas.width = canvas.height = PHOTO_SOURCE_SIZE
+      const context = canvas.getContext('2d')!
+      // У рисунка нет фона: ставим ровный светлый, как у предметной съёмки
+      context.fillStyle = '#f5f2ea'
+      context.fillRect(0, 0, PHOTO_SOURCE_SIZE, PHOTO_SOURCE_SIZE)
+      context.drawImage(image, 0, 0, PHOTO_SOURCE_SIZE, PHOTO_SOURCE_SIZE)
+      URL.revokeObjectURL(url)
+      canvas.toBlob(
+        (blob) => (blob ? resolve(blob) : reject(new Error('Не удалось подготовить фото'))),
+        'image/png',
+      )
+    }
+    image.onerror = () => {
+      URL.revokeObjectURL(url)
+      reject(new Error('Не удалось подготовить фото'))
+    }
+    image.src = url
+  })
+}
+
+function base64ToUrl(base64: string, mime: string) {
+  const bytes = Uint8Array.from(atob(base64), (char) => char.charCodeAt(0))
+  return URL.createObjectURL(new Blob([bytes], { type: mime }))
+}
+
+export default function PhotoStudio() {
+  const { theme, chooseTheme } = useTheme()
+  const [productId, setProductId] = useState(products[0].id)
+  const [prompt, setPrompt] = useState('')
+  const [versions, setVersions] = useState<Version[]>([])
+  const [busy, setBusy] = useState(false)
+  const [prepared, setPrepared] = useState<{ productId: string; blob: Blob; url: string } | null>(null)
+  const [failedId, setFailedId] = useState<string | null>(null)
+  const artRef = useRef<HTMLDivElement>(null)
+  const urls = useRef<string[]>([])
+
+  const product = products.find((p) => p.id === productId) as Product
+  // Исходник другого товара не показываем, пока не готов свой
+  const source = prepared?.productId === productId ? prepared : null
+  const sourceFailed = failedId === productId
+  const shown = versions.filter((version) => version.productId === productId)
+
+  useEffect(() => {
+    document.title = 'Фотостудия — Ёлкино'
+    const urlsToRevoke = urls.current
+    return () => urlsToRevoke.forEach((url) => URL.revokeObjectURL(url))
+  }, [])
+
+  // Исходное фото — это рисунок товара, переведённый в PNG
+  useEffect(() => {
+    let cancelled = false
+    const svg = artRef.current?.querySelector('svg')
+    if (!svg) return
+    rasterize(svg).then(
+      (blob) => {
+        if (cancelled) return
+        const url = URL.createObjectURL(blob)
+        urls.current.push(url)
+        setPrepared({ productId, blob, url })
+      },
+      () => !cancelled && setFailedId(productId),
+    )
+    return () => {
+      cancelled = true
+    }
+  }, [productId])
+
+  function patch(id: string, changes: Partial<Version>) {
+    setVersions((list) =>
+      list.map((version) => (version.id === id ? { ...version, ...changes } : version)),
+    )
+  }
+
+  async function run(version: Version, blob: Blob) {
+    setBusy(true)
+    try {
+      let english = version.english
+      if (!english) {
+        patch(version.id, { status: 'translating', error: undefined })
+        english = await translatePrompt(version.prompt)
+      }
+      patch(version.id, { english, status: 'generating', error: undefined })
+
+      const result = await generatePhoto(blob, english)
+      const url = base64ToUrl(result.image, result.mime)
+      urls.current.push(url)
+      patch(version.id, {
+        status: 'done',
+        url,
+        extension: result.mime === 'image/jpeg' ? 'jpg' : result.mime.split('/')[1],
+      })
+    } catch (cause) {
+      patch(version.id, {
+        status: 'error',
+        error: cause instanceof Error ? cause.message : 'Не удалось создать фото',
+      })
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  function create() {
+    const text = prompt.trim()
+    if (!text || !source || busy) return
+
+    const version: Version = {
+      id: crypto.randomUUID(),
+      productId,
+      number: shown.length + 1,
+      prompt: text,
+      status: 'translating',
+    }
+    setVersions((list) => [version, ...list])
+    void run(version, source.blob)
+  }
+
+  const canCreate = prompt.trim().length > 0 && source !== null && !busy
+
+  return (
+    <>
+      <header className="sticky top-0 z-40 border-b bg-background/95 pt-[env(safe-area-inset-top)] backdrop-blur supports-backdrop-filter:bg-background/60">
+        <div className="mx-auto flex h-14 max-w-300 items-center justify-between gap-2 px-3 sm:px-4">
+          <div className="flex min-w-0 items-center gap-2">
+            <Button variant="outline" size="icon" asChild>
+              <a href="/" aria-label="Вернуться в магазин">
+                <ArrowLeftIcon />
+              </a>
+            </Button>
+            <h1 className="truncate font-semibold">Фотостудия</h1>
+          </div>
+          <ThemeSwitch mode={theme} onChange={chooseTheme} />
+        </div>
+      </header>
+
+      <main className="mx-auto grid max-w-300 gap-6 px-3 py-4 pb-[calc(env(safe-area-inset-bottom)+2rem)] sm:px-4 md:grid-cols-[22rem_1fr] md:items-start md:gap-8 md:py-6">
+        {/* Скрытый рисунок: из него делается PNG для модели */}
+        <div ref={artRef} hidden aria-hidden="true">
+          <ToyArt shape={product.shape} colors={product.colors} />
+        </div>
+
+        <section aria-label="Исходное фото и промпт" className="grid gap-4 md:sticky md:top-20">
+          <div className="grid gap-2">
+            <Label htmlFor="product">Товар</Label>
+            <NativeSelect
+              id="product"
+              value={productId}
+              onChange={(event) => setProductId(event.target.value)}
+              disabled={busy}
+            >
+              {products.map((item) => (
+                <NativeSelectOption key={item.id} value={item.id}>
+                  {item.name}
+                </NativeSelectOption>
+              ))}
+            </NativeSelect>
+          </div>
+
+          <figure className="grid gap-2">
+            <div className="grid aspect-square w-full max-w-72 place-items-center overflow-hidden rounded-lg border bg-muted/50 md:max-w-none">
+              {source ? (
+                <img
+                  src={source.url}
+                  alt={`Исходное фото: ${product.name}`}
+                  className="size-full object-contain"
+                />
+              ) : sourceFailed ? (
+                <p className="p-4 text-center text-sm text-destructive">
+                  Не удалось подготовить исходное фото
+                </p>
+              ) : (
+                <Spinner className="size-6 text-muted-foreground" aria-label="Готовим фото" />
+              )}
+            </div>
+            <figcaption className="text-sm text-muted-foreground">
+              Исходное фото — {product.name}
+            </figcaption>
+          </figure>
+
+          <div className="grid gap-2">
+            <Label htmlFor="prompt">Что сделать с фото</Label>
+            <Textarea
+              id="prompt"
+              value={prompt}
+              onChange={(event) => setPrompt(event.target.value)}
+              maxLength={MAX_PHOTO_PROMPT}
+              rows={4}
+              placeholder="Например: поставь игрушку на белый фон и добавь мягкую тень"
+              disabled={busy}
+            />
+            <div className="flex flex-wrap gap-2">
+              {ideas.map((idea) => (
+                <Button
+                  key={idea}
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  disabled={busy}
+                  onClick={() => setPrompt(idea)}
+                  className="h-auto! max-w-full py-1.5 text-left whitespace-normal!"
+                >
+                  {idea}
+                </Button>
+              ))}
+            </div>
+          </div>
+
+          <Button
+            size="lg"
+            className="bg-brand text-brand-foreground hover:bg-brand/90"
+            disabled={!canCreate}
+            onClick={create}
+          >
+            {busy ? <Spinner /> : <SparklesIcon />}
+            Создать
+          </Button>
+        </section>
+
+        <section aria-label="Версии" className="grid gap-4">
+          <h2 className="text-lg font-semibold">Версии: {product.name}</h2>
+
+          {shown.length === 0 ? (
+            <p className="rounded-lg border border-dashed p-6 text-center text-muted-foreground">
+              Версий пока нет. Напишите промпт и нажмите «Создать».
+            </p>
+          ) : (
+            <ul className="grid gap-4 sm:grid-cols-2">
+              {shown.map((version) => (
+                <li key={version.id}>
+                  <VersionCard
+                    version={version}
+                    productId={product.id}
+                    disabled={busy || !source}
+                    onRetry={() => source && void run(version, source.blob)}
+                  />
+                </li>
+              ))}
+            </ul>
+          )}
+        </section>
+      </main>
+    </>
+  )
+}
+
+function VersionCard({
+  version,
+  productId,
+  disabled,
+  onRetry,
+}: {
+  version: Version
+  productId: string
+  disabled: boolean
+  onRetry: () => void
+}) {
+  const working = version.status === 'translating' || version.status === 'generating'
+
+  return (
+    <Card className="h-full gap-0 py-0 shadow-xs dark:ring-foreground/15">
+      <div className="grid aspect-square place-items-center border-b bg-muted/50">
+        {version.status === 'done' && version.url ? (
+          <img
+            src={version.url}
+            alt={`Версия ${version.number}`}
+            className="size-full object-contain"
+          />
+        ) : working ? (
+          <div className="grid justify-items-center gap-3 p-4 text-center text-sm text-muted-foreground">
+            <Spinner className="size-6" aria-hidden="true" />
+            <p role="status">{statusText[version.status as 'translating' | 'generating']}</p>
+          </div>
+        ) : (
+          <Alert variant="destructive" className="m-4 w-auto">
+            <TriangleAlertIcon />
+            <AlertDescription>{version.error}</AlertDescription>
+          </Alert>
+        )}
+      </div>
+
+      <CardContent className="grid gap-2 p-3 sm:p-4">
+        <p className="font-medium">Версия {version.number}</p>
+        <div className="grid gap-0.5 text-sm">
+          <span className="text-muted-foreground">Промпт</span>
+          <p className="break-words">{version.prompt}</p>
+        </div>
+        {version.english && (
+          <div className="grid gap-0.5 text-sm">
+            <span className="text-muted-foreground">Перевод на английский</span>
+            <p lang="en" className="break-words">
+              {version.english}
+            </p>
+          </div>
+        )}
+
+        {version.status === 'done' && version.url && (
+          <Button variant="outline" asChild className="mt-1">
+            <a href={version.url} download={`${productId}-v${version.number}.${version.extension}`}>
+              <DownloadIcon />
+              Скачать
+            </a>
+          </Button>
+        )}
+        {version.status === 'error' && (
+          <Button variant="outline" className="mt-1" disabled={disabled} onClick={onRetry}>
+            <RotateCcwIcon />
+            Повторить
+          </Button>
+        )}
+      </CardContent>
+    </Card>
+  )
+}
