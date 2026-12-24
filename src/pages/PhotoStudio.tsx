@@ -73,8 +73,12 @@ interface Version {
     refining?: boolean
     /** Строка, дописанная в промпт после проверки этой версии (по ней рисуется следующая) */
     added?: string
+    /** «Нет», которые не считаем проблемой: они про то, что просили в промпте. Дописывать из-за них нечего */
+    skipped?: { question: string; why: string }[]
+    /** Лучшая из попыток цепочки (меньше всего настоящих «нет»). Ставится, если цепочка кончилась не на «всё хорошо» */
+    best?: boolean
     /** Чем кончилась цепочка. Заполнено только у последней версии */
-    outcome?: 'passed' | 'exhausted' | 'stopped' | 'failed'
+    outcome?: 'passed' | 'exhausted' | 'no-progress' | 'stopped' | 'failed'
     error?: string
   }
 }
@@ -239,7 +243,7 @@ function Studio({ onLocked }: { onLocked: () => void }) {
     let english = version.english
     if (!english) {
       patch(version.id, { status: 'translating', error: undefined })
-      english = await translatePrompt(version.prompt)
+      english = await translatePrompt(version.prompt, version.productId)
     }
     patch(version.id, { english, status: 'generating', error: undefined })
 
@@ -248,6 +252,7 @@ function Studio({ onLocked }: { onLocked: () => void }) {
       productId: version.productId,
       prompt: version.prompt,
       english,
+      number: version.number,
     })
     // Сервер уже сохранил версию в KV и назвал её номер
     patch(version.id, {
@@ -257,7 +262,7 @@ function Studio({ onLocked }: { onLocked: () => void }) {
       url: photoImageUrl(stored.id),
       extension: extensionOf(stored.mime),
     })
-    return { storedId: stored.id, english }
+    return { storedId: stored.id, english, number: stored.number }
   }
 
   async function run(version: Version, blob: Blob) {
@@ -296,9 +301,11 @@ function Studio({ onLocked }: { onLocked: () => void }) {
   }
 
   /**
-   * «Создать с проверкой»: рисуем → Gemma проверяет по вопросам → если есть «нет»,
-   * Gemma дописывает в конец промпта одну строку про первую такую проблему → рисуем снова.
+   * «Создать с проверкой»: рисуем → Gemma проверяет по вопросам → на каждое «нет» Gemma решает,
+   * проблема ли это (если «нет» про то, что просили в промпте, пропускаем), и про первую настоящую
+   * проблему дописывает в конец промпта одну строку → рисуем снова.
    * Не больше MAX_CHAIN_ATTEMPTS картинок. Прежние строки промпта не трогаем, только дописываем.
+   * Если после дописывания не стало лучше, останавливаемся. Лучшую попытку помечаем.
    */
   async function createChecked() {
     const text = prompt.trim()
@@ -309,6 +316,19 @@ function Studio({ onLocked }: { onLocked: () => void }) {
     setStopping(false)
     setBusy(true)
     setChainRunning(true)
+
+    /** Сколько настоящих «нет» было у каждой проверенной попытки */
+    const results: { id: string; problems: number }[] = []
+    const markBest = () => {
+      let best = results[0]
+      for (const item of results) if (item.problems < best.problems) best = item
+      if (best) patchChain(best.id, { best: true })
+    }
+    const finish = (id: string, outcome: NonNullable<Version['chain']>['outcome']) => {
+      patchChain(id, { outcome })
+      // После «всё хорошо» лучшая и так последняя
+      if (outcome !== 'passed') markBest()
+    }
 
     let current: Version | null = null
     let step: 'generate' | 'check' | 'refine' = 'generate'
@@ -333,8 +353,9 @@ function Studio({ onLocked }: { onLocked: () => void }) {
         step = 'generate'
         const made = await generate(version, blob)
         en = made.english
+        number = Math.max(number, made.number)
 
-        if (stopRef.current) return patchChain(version.id, { outcome: 'stopped' })
+        if (stopRef.current) return finish(version.id, 'stopped')
 
         step = 'check'
         patch(version.id, { check: { status: 'checking' } })
@@ -345,22 +366,53 @@ function Studio({ onLocked }: { onLocked: () => void }) {
         })
         patch(version.id, { check: { status: 'done', answers } })
 
-        const problem = answers.find((item) => item.answer === 'no')
-        if (!problem) return patchChain(version.id, { outcome: 'passed' })
-        if (attempt === MAX_CHAIN_ATTEMPTS) return patchChain(version.id, { outcome: 'exhausted' })
-        if (stopRef.current) return patchChain(version.id, { outcome: 'stopped' })
+        const noes = answers.filter((item) => item.answer === 'no')
+        if (noes.length === 0) {
+          results.push({ id: version.id, problems: 0 })
+          return finish(version.id, 'passed')
+        }
+        if (stopRef.current) {
+          results.push({ id: version.id, problems: noes.length })
+          return finish(version.id, 'stopped')
+        }
 
+        // Идём по «нет» по порядку: пропускаем те, что про просьбу, и берём первую настоящую проблему
         step = 'refine'
         patchChain(version.id, { refining: true })
-        const line = await refinePrompt({
-          promptRu: ru,
-          english: en,
-          question: problem.question,
-          reason: problem.reason,
-        })
+        const skipped: { question: string; why: string }[] = []
+        let line: { lineRu: string; lineEn: string } | null = null
+        for (const item of noes) {
+          const answer = await refinePrompt({
+            originalRu: text,
+            productId,
+            promptRu: ru,
+            english: en,
+            question: item.question,
+            reason: item.reason,
+          })
+          if (answer.skip) {
+            skipped.push({ question: item.question, why: answer.why })
+            patchChain(version.id, { skipped: [...skipped] })
+          } else {
+            line = answer
+            break
+          }
+        }
+        patchChain(version.id, { refining: false })
+
+        // Не разобранные «нет» после первой настоящей проблемы считаем проблемами
+        const problems = noes.length - skipped.length
+        results.push({ id: version.id, problems })
+        if (!line) return finish(version.id, 'passed')
+
+        const bestBefore = Math.min(...results.slice(0, -1).map((item) => item.problems))
+        if (attempt > 1 && problems >= bestBefore) return finish(version.id, 'no-progress')
+        if (attempt === MAX_CHAIN_ATTEMPTS) return finish(version.id, 'exhausted')
+        if (stopRef.current) return finish(version.id, 'stopped')
+
         ru = `${ru}\n${line.lineRu}`
         en = `${en}\n${line.lineEn}`
-        patchChain(version.id, { refining: false, added: line.lineRu })
+        patchChain(version.id, { added: line.lineRu })
       }
     } catch (cause) {
       if (cause instanceof UnauthorizedError) onLocked()
@@ -371,7 +423,8 @@ function Studio({ onLocked }: { onLocked: () => void }) {
         } else if (step === 'check') {
           patch(current.id, { check: { status: 'error', error: message } })
         }
-        patchChain(current.id, { refining: false, outcome: 'failed', error: message })
+        patchChain(current.id, { refining: false, error: message })
+        finish(current.id, 'failed')
       }
     } finally {
       setBusy(false)
@@ -736,6 +789,18 @@ function VersionCard({
           Gemma дописывает строку в промпт…
         </p>
       )}
+      {!!version.chain?.skipped?.length && (
+        <div className="grid gap-1 border-b bg-muted/40 p-3 text-sm sm:p-4">
+          <span className="text-muted-foreground">
+            Эти «нет» не считаем проблемой: они про то, что просили в промпте
+          </span>
+          {version.chain.skipped.map((item) => (
+            <p key={item.question} className="break-words">
+              <span className="font-medium">{item.question}</span> {item.why}
+            </p>
+          ))}
+        </div>
+      )}
       {version.chain?.added && (
         <div className="grid gap-0.5 border-b bg-muted/40 p-3 text-sm sm:p-4">
           <span className="text-muted-foreground">Дописано в промпт для следующей попытки</span>
@@ -747,7 +812,12 @@ function VersionCard({
           role="status"
           className={`border-b p-3 text-sm font-medium sm:p-4 ${version.chain.outcome === 'failed' ? 'text-destructive' : ''}`}
         >
-          {version.chain.outcome === 'passed' && 'Все ответы «да»: цепочка закончена.'}
+          {version.chain.outcome === 'passed' &&
+            (version.chain.skipped?.length
+              ? 'Настоящих проблем не осталось («нет» только про то, что просили в промпте): цепочка закончена.'
+              : 'Все ответы «да»: цепочка закончена.')}
+          {version.chain.outcome === 'no-progress' &&
+            'Стало не лучше, чем было: цепочка остановлена, новую строку в промпт не дописываем.'}
           {version.chain.outcome === 'exhausted' &&
             `Использованы все ${MAX_CHAIN_ATTEMPTS} попытки, но остались ответы «нет».`}
           {version.chain.outcome === 'stopped' && 'Цепочка остановлена вручную.'}
@@ -760,6 +830,11 @@ function VersionCard({
         <p className="font-medium">
           Версия {version.number}
           {version.chain && ` · попытка ${version.chain.attempt} из ${MAX_CHAIN_ATTEMPTS}`}
+          {version.chain?.best && (
+            <span className="ml-2 rounded-full bg-primary/10 px-2 py-0.5 align-middle text-xs font-medium text-primary">
+              Лучшая попытка
+            </span>
+          )}
         </p>
         <div className="grid gap-0.5 text-sm">
           <span className="text-muted-foreground">Промпт</span>

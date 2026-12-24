@@ -88,11 +88,12 @@ async function errorOf(response: Response, fallback: string) {
 }
 
 /** Русский промпт → английский (Gemma), чтобы показать перевод до генерации. */
-export async function translatePrompt(prompt: string): Promise<string> {
+export async function translatePrompt(prompt: string, productId: string): Promise<string> {
   const response = await fetch('/api/photo/translate', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ prompt }),
+    // productId нужен переводчику, чтобы не путать многозначные слова («пика» — не кирка)
+    body: JSON.stringify({ prompt, productId }),
   }).catch(() => {
     throw new Error('Нет связи с сервером. Попробуйте ещё раз.')
   })
@@ -107,10 +108,13 @@ export async function generatePhoto(input: {
   productId: string
   prompt: string
   english: string
+  /** Номер, который страница хочет дать версии (список в KV отстаёт, подряд идущие версии путаются) */
+  number: number
 }): Promise<PhotoVersion> {
   const form = new FormData()
   form.append('image', input.source, 'source.png')
   form.append('productId', input.productId)
+  form.append('number', String(input.number))
   form.append('promptRu', input.prompt)
   form.append('prompt', input.english)
 
@@ -124,8 +128,10 @@ export async function generatePhoto(input: {
   return response.json()
 }
 
-/** Вопрос с ответом «нет» → одна строка, которую дописывают в конец промпта (по-русски и по-английски). */
+/** Вопрос с ответом «нет» → строка для конца промпта (по-русски и по-английски) или отказ: «нет» касается того, что просили. */
 export async function refinePrompt(input: {
+  originalRu: string
+  productId: string
   promptRu: string
   english: string
   question: string

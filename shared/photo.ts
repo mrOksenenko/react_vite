@@ -24,11 +24,13 @@ export interface TranslateResponse {
   english: string
 }
 
-/** Одна строка, которую нужно дописать в промпт, и она же по-английски */
-export interface RefineResponse {
-  lineRu: string
-  lineEn: string
-}
+/**
+ * Ответ на «что делать с этим «нет»»: либо строка для промпта (по-русски и по-английски),
+ * либо отказ: «нет» относится к тому, что пользователь сам просил, это не проблема.
+ */
+export type RefineResponse =
+  | { skip: false; lineRu: string; lineEn: string }
+  | { skip: true; why: string }
 
 /** Ответ модели на один вопрос проверки */
 export interface PhotoCheckAnswer {
