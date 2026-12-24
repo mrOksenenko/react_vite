@@ -4,15 +4,18 @@ import {
   DownloadIcon,
   LockKeyholeIcon,
   LogOutIcon,
+  RefreshCwIcon,
   RotateCcwIcon,
   ScanSearchIcon,
   SparklesIcon,
+  SquareIcon,
   TriangleAlertIcon,
   XIcon,
 } from 'lucide-react'
 import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { products, type Product } from '../../shared/catalog'
 import {
+  MAX_CHAIN_ATTEMPTS,
   MAX_PHOTO_PROMPT,
   PHOTO_SOURCE_SIZE,
   photoImageUrl,
@@ -25,6 +28,7 @@ import {
   fetchPhotoVersions,
   generatePhoto,
   hasStudioSession,
+  refinePrompt,
   studioLogin,
   studioLogout,
   translatePrompt,
@@ -60,6 +64,17 @@ interface Version {
   check?: {
     status: 'checking' | 'done' | 'error'
     answers?: PhotoCheckAnswer[]
+    error?: string
+  }
+  /** Версия сделана кнопкой «Создать с проверкой» */
+  chain?: {
+    attempt: number
+    /** Идёт шаг «Gemma дописывает строку в промпт» */
+    refining?: boolean
+    /** Строка, дописанная в промпт после проверки этой версии (по ней рисуется следующая) */
+    added?: string
+    /** Чем кончилась цепочка. Заполнено только у последней версии */
+    outcome?: 'passed' | 'exhausted' | 'stopped' | 'failed'
     error?: string
   }
 }
@@ -140,6 +155,9 @@ function Studio({ onLocked }: { onLocked: () => void }) {
   const [loadAttempt, setLoadAttempt] = useState(0)
   const [prepared, setPrepared] = useState<{ productId: string; blob: Blob; url: string } | null>(null)
   const [failedId, setFailedId] = useState<string | null>(null)
+  const [chainRunning, setChainRunning] = useState(false)
+  const [stopping, setStopping] = useState(false)
+  const stopRef = useRef(false)
   const artRef = useRef<HTMLDivElement>(null)
   const urls = useRef<string[]>([])
 
@@ -208,30 +226,44 @@ function Studio({ onLocked }: { onLocked: () => void }) {
     )
   }
 
+  function patchChain(id: string, changes: Partial<NonNullable<Version['chain']>>) {
+    setVersions((list) =>
+      list.map((version) =>
+        version.id === id ? { ...version, chain: { ...version.chain!, ...changes } } : version,
+      ),
+    )
+  }
+
+  /** Переводит промпт (если ещё не переведён), рисует версию и записывает её в карточку. */
+  async function generate(version: Version, blob: Blob) {
+    let english = version.english
+    if (!english) {
+      patch(version.id, { status: 'translating', error: undefined })
+      english = await translatePrompt(version.prompt)
+    }
+    patch(version.id, { english, status: 'generating', error: undefined })
+
+    const stored = await generatePhoto({
+      source: blob,
+      productId: version.productId,
+      prompt: version.prompt,
+      english,
+    })
+    // Сервер уже сохранил версию в KV и назвал её номер
+    patch(version.id, {
+      status: 'done',
+      storedId: stored.id,
+      number: stored.number,
+      url: photoImageUrl(stored.id),
+      extension: extensionOf(stored.mime),
+    })
+    return { storedId: stored.id, english }
+  }
+
   async function run(version: Version, blob: Blob) {
     setBusy(true)
     try {
-      let english = version.english
-      if (!english) {
-        patch(version.id, { status: 'translating', error: undefined })
-        english = await translatePrompt(version.prompt)
-      }
-      patch(version.id, { english, status: 'generating', error: undefined })
-
-      const stored = await generatePhoto({
-        source: blob,
-        productId: version.productId,
-        prompt: version.prompt,
-        english,
-      })
-      // Сервер уже сохранил версию в KV и назвал её номер
-      patch(version.id, {
-        status: 'done',
-        storedId: stored.id,
-        number: stored.number,
-        url: photoImageUrl(stored.id),
-        extension: extensionOf(stored.mime),
-      })
+      await generate(version, blob)
     } catch (cause) {
       if (cause instanceof UnauthorizedError) onLocked()
       patch(version.id, {
@@ -260,6 +292,91 @@ function Studio({ onLocked }: { onLocked: () => void }) {
           error: cause instanceof Error ? cause.message : 'Не удалось проверить версию',
         },
       })
+    }
+  }
+
+  /**
+   * «Создать с проверкой»: рисуем → Gemma проверяет по вопросам → если есть «нет»,
+   * Gemma дописывает в конец промпта одну строку про первую такую проблему → рисуем снова.
+   * Не больше MAX_CHAIN_ATTEMPTS картинок. Прежние строки промпта не трогаем, только дописываем.
+   */
+  async function createChecked() {
+    const text = prompt.trim()
+    if (!text || !source || busy) return
+    const blob = source.blob
+
+    stopRef.current = false
+    setStopping(false)
+    setBusy(true)
+    setChainRunning(true)
+
+    let current: Version | null = null
+    let step: 'generate' | 'check' | 'refine' = 'generate'
+    try {
+      let ru = text
+      let en: string | undefined
+      let number = Math.max(0, ...shown.map((item) => item.number))
+
+      for (let attempt = 1; attempt <= MAX_CHAIN_ATTEMPTS; attempt++) {
+        const version: Version = {
+          id: crypto.randomUUID(),
+          productId,
+          number: ++number,
+          prompt: ru,
+          english: en,
+          status: en ? 'generating' : 'translating',
+          chain: { attempt },
+        }
+        current = version
+        setVersions((list) => [version, ...list])
+
+        step = 'generate'
+        const made = await generate(version, blob)
+        en = made.english
+
+        if (stopRef.current) return patchChain(version.id, { outcome: 'stopped' })
+
+        step = 'check'
+        patch(version.id, { check: { status: 'checking' } })
+        const { answers } = await checkPhoto({
+          source: blob,
+          versionId: made.storedId,
+          prompt: ru,
+        })
+        patch(version.id, { check: { status: 'done', answers } })
+
+        const problem = answers.find((item) => item.answer === 'no')
+        if (!problem) return patchChain(version.id, { outcome: 'passed' })
+        if (attempt === MAX_CHAIN_ATTEMPTS) return patchChain(version.id, { outcome: 'exhausted' })
+        if (stopRef.current) return patchChain(version.id, { outcome: 'stopped' })
+
+        step = 'refine'
+        patchChain(version.id, { refining: true })
+        const line = await refinePrompt({
+          promptRu: ru,
+          english: en,
+          question: problem.question,
+          reason: problem.reason,
+        })
+        ru = `${ru}\n${line.lineRu}`
+        en = `${en}\n${line.lineEn}`
+        patchChain(version.id, { refining: false, added: line.lineRu })
+      }
+    } catch (cause) {
+      if (cause instanceof UnauthorizedError) onLocked()
+      const message = cause instanceof Error ? cause.message : 'Неизвестная ошибка'
+      if (current) {
+        if (step === 'generate') {
+          patch(current.id, { status: 'error', error: message })
+        } else if (step === 'check') {
+          patch(current.id, { check: { status: 'error', error: message } })
+        }
+        patchChain(current.id, { refining: false, outcome: 'failed', error: message })
+      }
+    } finally {
+      setBusy(false)
+      setChainRunning(false)
+      setStopping(false)
     }
   }
 
@@ -384,9 +501,32 @@ function Studio({ onLocked }: { onLocked: () => void }) {
             disabled={!canCreate}
             onClick={create}
           >
-            {busy ? <Spinner /> : <SparklesIcon />}
+            {busy && !chainRunning ? <Spinner /> : <SparklesIcon />}
             Создать
           </Button>
+          {chainRunning ? (
+            <Button
+              variant="outline"
+              size="lg"
+              disabled={stopping}
+              onClick={() => {
+                stopRef.current = true
+                setStopping(true)
+              }}
+            >
+              {stopping ? <Spinner /> : <SquareIcon />}
+              {stopping ? 'Остановим после этого шага…' : 'Остановить после этого шага'}
+            </Button>
+          ) : (
+            <Button variant="outline" size="lg" disabled={!canCreate} onClick={createChecked}>
+              <RefreshCwIcon />
+              Создать с проверкой
+            </Button>
+          )}
+          <p className="text-sm text-muted-foreground">
+            «Создать с проверкой» рисует, проверяет по вопросам и при ответе «нет» дописывает в промпт
+            строку и рисует заново. Не больше {MAX_CHAIN_ATTEMPTS} картинок.
+          </p>
         </section>
 
         <section aria-label="Версии" className="grid gap-4">
@@ -587,16 +727,48 @@ function VersionCard({
         </Alert>
       )}
 
+      {version.chain?.refining && (
+        <p
+          role="status"
+          className="flex items-center gap-2 border-b p-3 text-sm text-muted-foreground sm:p-4"
+        >
+          <Spinner aria-hidden="true" />
+          Gemma дописывает строку в промпт…
+        </p>
+      )}
+      {version.chain?.added && (
+        <div className="grid gap-0.5 border-b bg-muted/40 p-3 text-sm sm:p-4">
+          <span className="text-muted-foreground">Дописано в промпт для следующей попытки</span>
+          <p className="font-medium break-words">{version.chain.added}</p>
+        </div>
+      )}
+      {version.chain?.outcome && (
+        <p
+          role="status"
+          className={`border-b p-3 text-sm font-medium sm:p-4 ${version.chain.outcome === 'failed' ? 'text-destructive' : ''}`}
+        >
+          {version.chain.outcome === 'passed' && 'Все ответы «да»: цепочка закончена.'}
+          {version.chain.outcome === 'exhausted' &&
+            `Использованы все ${MAX_CHAIN_ATTEMPTS} попытки, но остались ответы «нет».`}
+          {version.chain.outcome === 'stopped' && 'Цепочка остановлена вручную.'}
+          {version.chain.outcome === 'failed' &&
+            `Цепочка остановлена из-за ошибки: ${version.chain.error ?? 'неизвестная ошибка'}`}
+        </p>
+      )}
+
       <CardContent className="grid gap-2 p-3 sm:p-4">
-        <p className="font-medium">Версия {version.number}</p>
+        <p className="font-medium">
+          Версия {version.number}
+          {version.chain && ` · попытка ${version.chain.attempt} из ${MAX_CHAIN_ATTEMPTS}`}
+        </p>
         <div className="grid gap-0.5 text-sm">
           <span className="text-muted-foreground">Промпт</span>
-          <p className="break-words">{version.prompt}</p>
+          <p className="break-words whitespace-pre-line">{version.prompt}</p>
         </div>
         {version.english && (
           <div className="grid gap-0.5 text-sm">
             <span className="text-muted-foreground">Перевод на английский</span>
-            <p lang="en" className="break-words">
+            <p lang="en" className="break-words whitespace-pre-line">
               {version.english}
             </p>
           </div>

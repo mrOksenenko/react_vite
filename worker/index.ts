@@ -5,6 +5,7 @@ import {
   handleCheck,
   handleImage,
   handlePhoto,
+  handleRefine,
   handleTranslate,
   handleVersions,
 } from './photo'
@@ -125,6 +126,10 @@ export default {
 
     if (pathname === '/api/photo' && request.method === 'POST') {
       return handlePhoto(request, env)
+    }
+
+    if (pathname === '/api/photo/refine' && request.method === 'POST') {
+      return handleRefine(request, env)
     }
 
     if (pathname === '/api/photo/check' && request.method === 'POST') {

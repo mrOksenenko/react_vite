@@ -1,7 +1,12 @@
 import type { ConsultantResponse, HistoryMessage } from '../shared/consultant'
 import type { ConfirmItem, ConfirmedOrder } from '../shared/order'
 import type { OrderRequest, OrderResponse, Product } from '../shared/catalog'
-import type { PhotoCheckResponse, PhotoVersion, TranslateResponse } from '../shared/photo'
+import type {
+  PhotoCheckResponse,
+  PhotoVersion,
+  RefineResponse,
+  TranslateResponse,
+} from '../shared/photo'
 
 export async function fetchProducts(): Promise<Product[]> {
   const response = await fetch('/api/products')
@@ -116,6 +121,25 @@ export async function generatePhoto(input: {
   )
 
   if (!response.ok) throw await errorOf(response, 'Не удалось создать фото')
+  return response.json()
+}
+
+/** Вопрос с ответом «нет» → одна строка, которую дописывают в конец промпта (по-русски и по-английски). */
+export async function refinePrompt(input: {
+  promptRu: string
+  english: string
+  question: string
+  reason: string
+}): Promise<RefineResponse> {
+  const response = await fetch('/api/photo/refine', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(input),
+  }).catch(() => {
+    throw new Error('Нет связи с сервером. Попробуйте ещё раз.')
+  })
+
+  if (!response.ok) throw await errorOf(response, 'Не удалось дописать строку в промпт')
   return response.json()
 }
 

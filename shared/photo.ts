@@ -4,6 +4,15 @@
 export const MAX_PHOTO_PROMPT = 500
 /** Английский перевод может быть длиннее оригинала */
 export const MAX_PHOTO_PROMPT_EN = 1500
+/** Сколько раз подряд «Создать с проверкой» рисует картинку */
+export const MAX_CHAIN_ATTEMPTS = 3
+/** Длина одной строки, которую цепочка дописывает в промпт (по-русски и по-английски) */
+export const MAX_APPENDED_LINE = 200
+/** Промпт, с которым рисуют: исходный + строки, дописанные цепочкой (по одной на каждую попытку после первой) */
+export const MAX_PHOTO_PROMPT_TOTAL =
+  MAX_PHOTO_PROMPT + (MAX_CHAIN_ATTEMPTS - 1) * (MAX_APPENDED_LINE + 1)
+export const MAX_PHOTO_PROMPT_EN_TOTAL =
+  MAX_PHOTO_PROMPT_EN + (MAX_CHAIN_ATTEMPTS - 1) * (MAX_APPENDED_LINE + 1)
 /** Модель принимает входное фото строго меньше 512×512 */
 export const PHOTO_SOURCE_SIZE = 480
 /** Размер готовой картинки */
@@ -13,6 +22,12 @@ export const MAX_PHOTO_SOURCE_BYTES = 2 * 1024 * 1024
 
 export interface TranslateResponse {
   english: string
+}
+
+/** Одна строка, которую нужно дописать в промпт, и она же по-английски */
+export interface RefineResponse {
+  lineRu: string
+  lineEn: string
 }
 
 /** Ответ модели на один вопрос проверки */
