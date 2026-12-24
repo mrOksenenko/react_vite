@@ -12,6 +12,7 @@ export const PHOTO_QUESTIONS: string[] = [
   'Товар тот же?',
   'Товар хорошо видно?',
   'Лишнего нет?',
+  'Результат соответствует промпту?',
 ]
 
 export const MAX_QUESTIONS = 10
