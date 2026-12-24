@@ -1,11 +1,14 @@
 import {
   ArrowLeftIcon,
+  CheckIcon,
   DownloadIcon,
   LockKeyholeIcon,
   LogOutIcon,
   RotateCcwIcon,
+  ScanSearchIcon,
   SparklesIcon,
   TriangleAlertIcon,
+  XIcon,
 } from 'lucide-react'
 import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { products, type Product } from '../../shared/catalog'
@@ -13,10 +16,12 @@ import {
   MAX_PHOTO_PROMPT,
   PHOTO_SOURCE_SIZE,
   photoImageUrl,
+  type PhotoCheckAnswer,
   type PhotoVersion,
 } from '../../shared/photo'
 import {
   UnauthorizedError,
+  checkPhoto,
   fetchPhotoVersions,
   generatePhoto,
   hasStudioSession,
@@ -49,6 +54,12 @@ interface Version {
   url?: string
   extension?: string
   error?: string
+  /** Проверка моделью: ответы на вопросы из worker/photo-questions.ts */
+  check?: {
+    status: 'checking' | 'done' | 'error'
+    answers?: PhotoCheckAnswer[]
+    error?: string
+  }
 }
 
 const ideas = [
@@ -229,6 +240,26 @@ function Studio({ onLocked }: { onLocked: () => void }) {
     }
   }
 
+  async function check(version: Version, blob: Blob) {
+    patch(version.id, { check: { status: 'checking' } })
+    try {
+      const { answers } = await checkPhoto({
+        source: blob,
+        versionId: version.id,
+        prompt: version.prompt,
+      })
+      patch(version.id, { check: { status: 'done', answers } })
+    } catch (cause) {
+      if (cause instanceof UnauthorizedError) onLocked()
+      patch(version.id, {
+        check: {
+          status: 'error',
+          error: cause instanceof Error ? cause.message : 'Не удалось проверить версию',
+        },
+      })
+    }
+  }
+
   function create() {
     const text = prompt.trim()
     if (!text || !source || busy) return
@@ -397,6 +428,7 @@ function Studio({ onLocked }: { onLocked: () => void }) {
                     productId={product.id}
                     disabled={busy || !source}
                     onRetry={() => source && void run(version, source.blob)}
+                    onCheck={() => source && void check(version, source.blob)}
                   />
                 </li>
               ))}
@@ -490,13 +522,16 @@ function VersionCard({
   productId,
   disabled,
   onRetry,
+  onCheck,
 }: {
   version: Version
   productId: string
   disabled: boolean
   onRetry: () => void
+  onCheck: () => void
 }) {
   const working = version.status === 'translating' || version.status === 'generating'
+  const checking = version.check?.status === 'checking'
 
   return (
     <Card className="h-full gap-0 py-0 shadow-xs dark:ring-foreground/15">
@@ -520,6 +555,35 @@ function VersionCard({
         )}
       </div>
 
+      {version.check?.status === 'done' && version.check.answers && (
+        <ul aria-label="Результат проверки" className="grid gap-2 border-b p-3 text-sm sm:p-4">
+          {version.check.answers.map((item, index) => (
+            <li key={index} className="grid grid-cols-[auto_1fr] gap-x-2">
+              {item.answer === 'yes' ? (
+                <CheckIcon className="mt-0.5 size-4 text-green-700 dark:text-green-400" aria-hidden="true" />
+              ) : (
+                <XIcon className="mt-0.5 size-4 text-destructive" aria-hidden="true" />
+              )}
+              <div className="grid gap-0.5">
+                <p className="font-medium break-words">
+                  {item.question}{' '}
+                  <span className={item.answer === 'yes' ? 'text-green-700 dark:text-green-400' : 'text-destructive'}>
+                    {item.answer === 'yes' ? 'Да' : 'Нет'}
+                  </span>
+                </p>
+                <p className="text-muted-foreground break-words">{item.reason}</p>
+              </div>
+            </li>
+          ))}
+        </ul>
+      )}
+      {version.check?.status === 'error' && (
+        <Alert variant="destructive" className="m-3 w-auto sm:m-4">
+          <TriangleAlertIcon />
+          <AlertDescription>{version.check.error}</AlertDescription>
+        </Alert>
+      )}
+
       <CardContent className="grid gap-2 p-3 sm:p-4">
         <p className="font-medium">Версия {version.number}</p>
         <div className="grid gap-0.5 text-sm">
@@ -536,12 +600,18 @@ function VersionCard({
         )}
 
         {version.status === 'done' && version.url && (
-          <Button variant="outline" asChild className="mt-1">
-            <a href={version.url} download={`${productId}-v${version.number}.${version.extension}`}>
-              <DownloadIcon />
-              Скачать
-            </a>
-          </Button>
+          <div className="mt-1 grid gap-2 sm:grid-cols-2">
+            <Button variant="outline" disabled={disabled || checking} onClick={onCheck}>
+              {checking ? <Spinner /> : <ScanSearchIcon />}
+              {checking ? 'Проверяем…' : 'Проверить'}
+            </Button>
+            <Button variant="outline" asChild>
+              <a href={version.url} download={`${productId}-v${version.number}.${version.extension}`}>
+                <DownloadIcon />
+                Скачать
+              </a>
+            </Button>
+          </div>
         )}
         {version.status === 'error' && (
           <Button variant="outline" className="mt-1" disabled={disabled} onClick={onRetry}>

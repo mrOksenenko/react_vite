@@ -1,7 +1,7 @@
 import type { ConsultantResponse, HistoryMessage } from '../shared/consultant'
 import type { ConfirmItem, ConfirmedOrder } from '../shared/order'
 import type { OrderRequest, OrderResponse, Product } from '../shared/catalog'
-import type { PhotoVersion, TranslateResponse } from '../shared/photo'
+import type { PhotoCheckResponse, PhotoVersion, TranslateResponse } from '../shared/photo'
 
 export async function fetchProducts(): Promise<Product[]> {
   const response = await fetch('/api/products')
@@ -116,6 +116,27 @@ export async function generatePhoto(input: {
   )
 
   if (!response.ok) throw await errorOf(response, 'Не удалось создать фото')
+  return response.json()
+}
+
+/** Исходное фото + сохранённая версия → ответы «да»/«нет» на вопросы из worker/photo-questions.ts. */
+export async function checkPhoto(input: {
+  source: Blob
+  versionId: string
+  prompt: string
+}): Promise<PhotoCheckResponse> {
+  const form = new FormData()
+  form.append('source', input.source, 'source.png')
+  form.append('versionId', input.versionId)
+  form.append('prompt', input.prompt)
+
+  const response = await fetch('/api/photo/check', { method: 'POST', body: form }).catch(
+    () => {
+      throw new Error('Нет связи с сервером. Попробуйте ещё раз.')
+    },
+  )
+
+  if (!response.ok) throw await errorOf(response, 'Не удалось проверить версию')
   return response.json()
 }
 

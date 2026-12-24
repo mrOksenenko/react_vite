@@ -1,7 +1,13 @@
 import { authorize, handleLogin, handleLogout, handleSession } from './auth'
 import { handleConsultant } from './consultant'
 import { handleOrderConfirm } from './order'
-import { handleImage, handlePhoto, handleTranslate, handleVersions } from './photo'
+import {
+  handleCheck,
+  handleImage,
+  handlePhoto,
+  handleTranslate,
+  handleVersions,
+} from './photo'
 import {
   MAX_QUANTITY,
   deliveryPrice,
@@ -119,6 +125,10 @@ export default {
 
     if (pathname === '/api/photo' && request.method === 'POST') {
       return handlePhoto(request, env)
+    }
+
+    if (pathname === '/api/photo/check' && request.method === 'POST') {
+      return handleCheck(request, env)
     }
 
     if (pathname === '/api/photo/versions' && request.method === 'GET') {

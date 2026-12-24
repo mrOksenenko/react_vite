@@ -15,6 +15,18 @@ export interface TranslateResponse {
   english: string
 }
 
+/** Ответ модели на один вопрос проверки */
+export interface PhotoCheckAnswer {
+  question: string
+  answer: 'yes' | 'no'
+  /** Одна фраза: почему так */
+  reason: string
+}
+
+export interface PhotoCheckResponse {
+  answers: PhotoCheckAnswer[]
+}
+
 /** Сколько последних версий товара показываем: хватает одной выборки из KV */
 export const MAX_SHOWN_VERSIONS = 30
 
