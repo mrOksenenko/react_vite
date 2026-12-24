@@ -54,6 +54,8 @@ interface Version {
   url?: string
   extension?: string
   error?: string
+  /** Номер версии в KV. У только что созданной он отличается от временного `id` браузера */
+  storedId?: string
   /** Проверка моделью: ответы на вопросы из worker/photo-questions.ts */
   check?: {
     status: 'checking' | 'done' | 'error'
@@ -225,6 +227,7 @@ function Studio({ onLocked }: { onLocked: () => void }) {
       // Сервер уже сохранил версию в KV и назвал её номер
       patch(version.id, {
         status: 'done',
+        storedId: stored.id,
         number: stored.number,
         url: photoImageUrl(stored.id),
         extension: extensionOf(stored.mime),
@@ -245,7 +248,7 @@ function Studio({ onLocked }: { onLocked: () => void }) {
     try {
       const { answers } = await checkPhoto({
         source: blob,
-        versionId: version.id,
+        versionId: version.storedId ?? version.id,
         prompt: version.prompt,
       })
       patch(version.id, { check: { status: 'done', answers } })
