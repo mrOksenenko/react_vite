@@ -1,3 +1,4 @@
+import { authorize, handleLogin, handleLogout, handleSession } from './auth'
 import { handleConsultant } from './consultant'
 import { handleOrderConfirm } from './order'
 import { handleImage, handlePhoto, handleTranslate, handleVersions } from './photo'
@@ -75,8 +76,26 @@ async function createOrder(request: Request) {
 }
 
 export default {
-  fetch(request, env) {
+  async fetch(request, env): Promise<Response> {
     const { pathname } = new URL(request.url)
+
+    if (pathname === '/api/studio/login' && request.method === 'POST') {
+      return handleLogin(request, env)
+    }
+
+    if (pathname === '/api/studio/logout' && request.method === 'POST') {
+      return handleLogout(request)
+    }
+
+    if (pathname === '/api/studio/session' && request.method === 'GET') {
+      return handleSession(request, env)
+    }
+
+    // Всё, что тратит нейроны или показывает версии, только после входа
+    if (pathname.startsWith('/api/photo')) {
+      const denied = await authorize(request, env)
+      if (denied) return denied
+    }
 
     if (pathname === '/api/products' && request.method === 'GET') {
       return Response.json(products)

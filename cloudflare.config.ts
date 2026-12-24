@@ -17,6 +17,9 @@ export default defineConfig({
       AI: bindings.ai({ dev: { remote: true } }),
       // Версии Фотостудии: картинки и промпты. Локально KV настоящий не трогает
       PHOTOS: bindings.kv(),
+      // Секрет для входа в Фотостудию. Значение: локально в .dev.vars,
+      // в проде `cf workers secrets update STUDIO_SECRET`
+      STUDIO_SECRET: bindings.secret(),
     },
   },
 })

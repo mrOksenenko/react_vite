@@ -8,6 +8,7 @@ import {
   CardHeader,
 } from '@/components/ui/card'
 import { formatPrice } from '../format'
+import { productPhotos } from '../productPhotos'
 import { QuantityControl } from './QuantityControl'
 import { ToyArt } from './ToyArt'
 
@@ -18,17 +19,36 @@ interface Props {
 }
 
 export function ProductCard({ product, quantity, onQuantityChange }: Props) {
+  const photo = productPhotos[product.id]
+
   return (
     <Card className="h-full gap-0 py-0 shadow-xs dark:ring-foreground/15">
-      <div className="relative grid place-items-center border-b bg-muted/50 p-4 sm:p-6">
+      <div
+        className={`relative grid place-items-center overflow-hidden border-b bg-muted/50 ${photo ? '' : 'p-4 sm:p-6'}`}
+      >
         {product.badge && (
-          <Badge variant="outline" className="absolute top-2 left-2 bg-background">
+          <Badge
+            variant="outline"
+            className="absolute top-2 left-2 z-10 bg-background"
+          >
             {product.badge}
           </Badge>
         )}
-        <div className="aspect-square w-full max-w-37.5">
-          <ToyArt shape={product.shape} colors={product.colors} />
-        </div>
+        {photo ? (
+          <img
+            src={photo}
+            alt={product.name}
+            width={640}
+            height={640}
+            loading="lazy"
+            decoding="async"
+            className="aspect-square w-full object-cover"
+          />
+        ) : (
+          <div className="aspect-square w-full max-w-37.5">
+            <ToyArt shape={product.shape} colors={product.colors} />
+          </div>
+        )}
       </div>
 
       <CardHeader className="flex-1 gap-1 p-3 sm:p-4">

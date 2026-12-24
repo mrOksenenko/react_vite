@@ -1,11 +1,13 @@
 import {
   ArrowLeftIcon,
   DownloadIcon,
+  LockKeyholeIcon,
+  LogOutIcon,
   RotateCcwIcon,
   SparklesIcon,
   TriangleAlertIcon,
 } from 'lucide-react'
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { products, type Product } from '../../shared/catalog'
 import {
   MAX_PHOTO_PROMPT,
@@ -13,12 +15,21 @@ import {
   photoImageUrl,
   type PhotoVersion,
 } from '../../shared/photo'
-import { fetchPhotoVersions, generatePhoto, translatePrompt } from '../api'
+import {
+  UnauthorizedError,
+  fetchPhotoVersions,
+  generatePhoto,
+  hasStudioSession,
+  studioLogin,
+  studioLogout,
+  translatePrompt,
+} from '../api'
 import { ThemeSwitch } from '../components/ThemeSwitch'
 import { ToyArt } from '../components/ToyArt'
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent } from '@/components/ui/card'
+import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { NativeSelect, NativeSelectOption } from '@/components/ui/native-select'
 import { Spinner } from '@/components/ui/spinner'
@@ -104,7 +115,7 @@ function fromStored(stored: PhotoVersion): Version {
   }
 }
 
-export default function PhotoStudio() {
+function Studio({ onLocked }: { onLocked: () => void }) {
   const { theme, chooseTheme } = useTheme()
   const [productId, setProductId] = useState(products[0].id)
   const [prompt, setPrompt] = useState('')
@@ -146,14 +157,18 @@ export default function PhotoStudio() {
         setLoadedIds((ids) => [...ids, productId])
         setLoadFailed(null)
       },
-      () => !cancelled && setLoadFailed(productId),
+      (cause) => {
+        if (cancelled) return
+        if (cause instanceof UnauthorizedError) onLocked()
+        else setLoadFailed(productId)
+      },
     )
     return () => {
       cancelled = true
     }
     // loadedIds читаем только как признак «уже загружено»
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [productId, loadAttempt])
+  }, [productId, loadAttempt, onLocked])
 
   // Исходное фото — это рисунок товара, переведённый в PNG
   useEffect(() => {
@@ -204,6 +219,7 @@ export default function PhotoStudio() {
         extension: extensionOf(stored.mime),
       })
     } catch (cause) {
+      if (cause instanceof UnauthorizedError) onLocked()
       patch(version.id, {
         status: 'error',
         error: cause instanceof Error ? cause.message : 'Не удалось создать фото',
@@ -242,7 +258,17 @@ export default function PhotoStudio() {
             </Button>
             <h1 className="truncate font-semibold">Фотостудия</h1>
           </div>
-          <ThemeSwitch mode={theme} onChange={chooseTheme} />
+          <div className="flex items-center gap-2">
+            <Button
+              variant="outline"
+              size="icon"
+              aria-label="Выйти из студии"
+              onClick={() => void studioLogout().then(onLocked)}
+            >
+              <LogOutIcon />
+            </Button>
+            <ThemeSwitch mode={theme} onChange={chooseTheme} />
+          </div>
         </div>
       </header>
 
@@ -380,6 +406,83 @@ export default function PhotoStudio() {
       </main>
     </>
   )
+}
+
+function LoginScreen({ onOpen }: { onOpen: () => void }) {
+  const [secret, setSecret] = useState('')
+  const [error, setError] = useState<string | null>(null)
+  const [pending, setPending] = useState(false)
+
+  async function submit(event: FormEvent) {
+    event.preventDefault()
+    if (!secret || pending) return
+    setPending(true)
+    setError(null)
+    try {
+      await studioLogin(secret)
+      onOpen()
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : 'Не удалось войти')
+      setPending(false)
+    }
+  }
+
+  return (
+    <main className="mx-auto grid min-h-svh max-w-sm content-center gap-6 px-4 py-8 pb-[calc(env(safe-area-inset-bottom)+2rem)]">
+      <div className="grid justify-items-center gap-2 text-center">
+        <span className="grid size-10 place-items-center rounded-md bg-primary text-primary-foreground">
+          <LockKeyholeIcon className="size-5" />
+        </span>
+        <h1 className="text-xl font-semibold">Фотостудия</h1>
+        <p className="text-sm text-muted-foreground">Введите секрет, чтобы войти</p>
+      </div>
+
+      <form onSubmit={submit} className="grid gap-3">
+        <div className="grid gap-2">
+          <Label htmlFor="secret">Секрет</Label>
+          <Input
+            id="secret"
+            type="password"
+            autoComplete="current-password"
+            autoFocus
+            value={secret}
+            onChange={(event) => setSecret(event.target.value)}
+            aria-invalid={error ? true : undefined}
+            aria-describedby={error ? 'secret-error' : undefined}
+          />
+          {error && (
+            <p id="secret-error" role="alert" className="text-sm text-destructive">
+              {error}
+            </p>
+          )}
+        </div>
+        <Button type="submit" disabled={!secret || pending}>
+          {pending && <Spinner />}
+          Войти
+        </Button>
+      </form>
+
+      <a href="/" className="text-center text-sm text-muted-foreground underline underline-offset-4">
+        Вернуться в магазин
+      </a>
+    </main>
+  )
+}
+
+export default function PhotoStudio() {
+  const [access, setAccess] = useState<'checking' | 'locked' | 'open'>('checking')
+
+  useEffect(() => {
+    document.title = 'Фотостудия — Ёлкино'
+    hasStudioSession().then(
+      (ok) => setAccess(ok ? 'open' : 'locked'),
+      () => setAccess('locked'),
+    )
+  }, [])
+
+  if (access === 'checking') return null
+  if (access === 'locked') return <LoginScreen onOpen={() => setAccess('open')} />
+  return <Studio onLocked={() => setAccess('locked')} />
 }
 
 function VersionCard({

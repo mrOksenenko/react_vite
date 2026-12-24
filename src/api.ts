@@ -67,7 +67,15 @@ export async function confirmDraft(items: ConfirmItem[]): Promise<ConfirmedOrder
   return response.json()
 }
 
+/** Сервер ответил 401: у браузера нет входа в студию. */
+export class UnauthorizedError extends Error {
+  constructor() {
+    super('Нужен вход в студию')
+  }
+}
+
 async function errorOf(response: Response, fallback: string) {
+  if (response.status === 401) return new UnauthorizedError()
   const body = (await response.json().catch(() => null)) as {
     error?: string
   } | null
@@ -121,4 +129,28 @@ export async function fetchPhotoVersions(productId: string): Promise<PhotoVersio
 
   if (!response.ok) throw await errorOf(response, 'Не удалось загрузить версии')
   return response.json()
+}
+
+/** Есть ли у браузера вход в студию. */
+export async function hasStudioSession(): Promise<boolean> {
+  const response = await fetch('/api/studio/session')
+  if (!response.ok) return false
+  return ((await response.json()) as { authenticated: boolean }).authenticated
+}
+
+export async function studioLogin(secret: string): Promise<void> {
+  const response = await fetch('/api/studio/login', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ secret }),
+  }).catch(() => {
+    throw new Error('Нет связи с сервером. Попробуйте ещё раз.')
+  })
+
+  if (response.status === 401) throw new Error('Неверный секрет')
+  if (!response.ok) throw await errorOf(response, 'Не удалось войти')
+}
+
+export async function studioLogout(): Promise<void> {
+  await fetch('/api/studio/logout', { method: 'POST' }).catch(() => undefined)
 }
