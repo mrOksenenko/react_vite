@@ -8,11 +8,23 @@ export const MAX_PHOTO_PROMPT_EN = 1500
 export const MAX_CHAIN_ATTEMPTS = 3
 /** Длина одной строки, которую цепочка дописывает в промпт (по-русски и по-английски) */
 export const MAX_APPENDED_LINE = 200
-/** Промпт, с которым рисуют: исходный + строки, дописанные цепочкой (по одной на каждую попытку после первой) */
-export const MAX_PHOTO_PROMPT_TOTAL =
-  MAX_PHOTO_PROMPT + (MAX_CHAIN_ATTEMPTS - 1) * (MAX_APPENDED_LINE + 1)
+/** Турнир: сколько вариантов сверх стартового делает каждая ветка (2–4) */
+export const TOURNAMENT_MIN_EXTRA = 2
+export const TOURNAMENT_MAX_EXTRA = 4
+/** Сколько строк в промпт могут дописать подряд (цепочка или ветка турнира) */
+export const MAX_APPENDED_LINES = Math.max(MAX_CHAIN_ATTEMPTS - 1, TOURNAMENT_MAX_EXTRA)
+/** Промпт, с которым рисуют: исходный (или поправленный ИИ) + дописанные строки */
+export const MAX_PHOTO_PROMPT_TOTAL = MAX_PHOTO_PROMPT + MAX_APPENDED_LINES * (MAX_APPENDED_LINE + 1)
 export const MAX_PHOTO_PROMPT_EN_TOTAL =
-  MAX_PHOTO_PROMPT_EN + (MAX_CHAIN_ATTEMPTS - 1) * (MAX_APPENDED_LINE + 1)
+  MAX_PHOTO_PROMPT_EN + MAX_APPENDED_LINES * (MAX_APPENDED_LINE + 1)
+/** В турнире всего вариантов: (старт + доп.) в двух ветках */
+export const MAX_VOTE_VARIANTS = 2 * (TOURNAMENT_MAX_EXTRA + 1)
+/** Три зрячие модели, которые голосуют за лучший вариант */
+export const VOTE_MODELS = [
+  { id: '@cf/google/gemma-4-26b-a4b-it', name: 'Gemma 4' },
+  { id: '@cf/meta/llama-4-scout-17b-16e-instruct', name: 'Llama 4 Scout' },
+  { id: '@cf/meta/llama-3.2-11b-vision-instruct', name: 'Llama 3.2 Vision' },
+] as const
 /** Модель принимает входное фото строго меньше 512×512 */
 export const PHOTO_SOURCE_SIZE = 480
 /** Размер готовой картинки */
@@ -31,6 +43,25 @@ export interface TranslateResponse {
 export type RefineResponse =
   | { skip: false; lineRu: string; lineEn: string }
   | { skip: true; why: string }
+
+/** ИИ поправил промпт до генерации (ветка Б турнира) */
+export interface ImproveResponse {
+  ru: string
+  en: string
+}
+
+/** ИИ посмотрел на картинку: что не так и какую строку дописать в промпт */
+export interface CritiqueResponse {
+  problem: string
+  lineRu: string
+  lineEn: string
+}
+
+/** Голос одной модели: номер лучшего варианта и одна фраза почему */
+export interface VoteResponse {
+  winner: number
+  reason: string
+}
 
 /** Ответ модели на один вопрос проверки */
 export interface PhotoCheckAnswer {

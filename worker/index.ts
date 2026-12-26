@@ -9,6 +9,7 @@ import {
   handleTranslate,
   handleVersions,
 } from './photo'
+import { handleCritique, handleImprove, handleVote } from './tournament'
 import {
   MAX_QUANTITY,
   deliveryPrice,
@@ -126,6 +127,18 @@ export default {
 
     if (pathname === '/api/photo' && request.method === 'POST') {
       return handlePhoto(request, env)
+    }
+
+    if (pathname === '/api/photo/improve' && request.method === 'POST') {
+      return handleImprove(request, env)
+    }
+
+    if (pathname === '/api/photo/critique' && request.method === 'POST') {
+      return handleCritique(request, env)
+    }
+
+    if (pathname === '/api/photo/vote' && request.method === 'POST') {
+      return handleVote(request, env)
     }
 
     if (pathname === '/api/photo/refine' && request.method === 'POST') {

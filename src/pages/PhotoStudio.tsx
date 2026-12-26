@@ -10,6 +10,7 @@ import {
   SparklesIcon,
   SquareIcon,
   TriangleAlertIcon,
+  TrophyIcon,
   XIcon,
 } from 'lucide-react'
 import { useEffect, useRef, useState, type FormEvent } from 'react'
@@ -18,6 +19,9 @@ import {
   MAX_CHAIN_ATTEMPTS,
   MAX_PHOTO_PROMPT,
   PHOTO_SOURCE_SIZE,
+  TOURNAMENT_MAX_EXTRA,
+  TOURNAMENT_MIN_EXTRA,
+  VOTE_MODELS,
   photoImageUrl,
   type PhotoCheckAnswer,
   type PhotoVersion,
@@ -25,13 +29,16 @@ import {
 import {
   UnauthorizedError,
   checkPhoto,
+  critiquePhoto,
   fetchPhotoVersions,
   generatePhoto,
   hasStudioSession,
+  improvePrompt,
   refinePrompt,
   studioLogin,
   studioLogout,
   translatePrompt,
+  votePhoto,
 } from '../api'
 import { ThemeSwitch } from '../components/ThemeSwitch'
 import { ToyArt } from '../components/ToyArt'
@@ -46,6 +53,24 @@ import { Textarea } from '@/components/ui/textarea'
 import { useTheme } from '../useTheme'
 
 type Status = 'translating' | 'generating' | 'done' | 'error'
+
+/** Ветки турнира: А — промпт как есть, Б — промпт после правки ИИ */
+type Branch = 'А' | 'Б'
+
+interface Tournament {
+  id: string
+  productId: string
+  /** Промпт, как его написал владелец магазина */
+  original: string
+  /** Сколько вариантов сверх стартового делает каждая ветка */
+  extra: number
+  phase: 'preparing' | 'drawing' | 'voting' | 'done' | 'stopped' | 'failed'
+  /** Промпт после правки ИИ (ветка Б) */
+  improved?: { ru: string; en: string }
+  /** Голос каждой модели по её id из VOTE_MODELS */
+  votes: Record<string, { status: 'voting' | 'done' | 'error'; winner?: number; reason?: string; error?: string }>
+  error?: string
+}
 
 interface Version {
   id: string
@@ -81,6 +106,91 @@ interface Version {
     outcome?: 'passed' | 'exhausted' | 'no-progress' | 'stopped' | 'failed'
     error?: string
   }
+  /** Версия сделана «Турниром картинок» */
+  tour?: {
+    id: string
+    branch: Branch
+    /** 0 — стартовая картинка ветки, дальше варианты */
+    step: number
+    /** Номер варианта в турнире: по нему голосуют модели */
+    n: number
+    /** Идёт шаг «Gemma смотрит на картинку и правит промпт» */
+    critiquing?: boolean
+    /** Что Gemma заметила на этой картинке */
+    problem?: string
+    /** Строка, дописанная в промпт по этой картинке (по ней рисуется следующий вариант) */
+    added?: string
+    /** Ветка остановилась на этой картинке из-за ошибки */
+    error?: string
+  }
+}
+
+const branchTitle: Record<Branch, string> = {
+  А: 'Ветка А: ваш промпт как есть',
+  Б: 'Ветка Б: промпт, который поправил ИИ',
+}
+
+/**
+ * Сводная картинка для голосования: исходник и все варианты с номерами в кружках, одна картинка.
+ * Одна и та же сводка уходит всем трём моделям, поэтому у них одинаковые условия:
+ * Llama 3.2 Vision принимает только одну картинку на запрос.
+ */
+async function buildSheet(source: Blob, variants: { n: number; storedId: string }[]): Promise<Blob> {
+  const COLS = 4
+  const CELL = 400
+  const GAP = 8
+  const rows = Math.ceil((variants.length + 1) / COLS)
+  const canvas = document.createElement('canvas')
+  canvas.width = COLS * CELL + (COLS + 1) * GAP
+  canvas.height = rows * CELL + (rows + 1) * GAP
+  const ctx = canvas.getContext('2d')
+  if (!ctx) throw new Error('Не удалось собрать сводную картинку')
+  ctx.fillStyle = '#ffffff'
+  ctx.fillRect(0, 0, canvas.width, canvas.height)
+
+  const bitmaps = await Promise.all([
+    createImageBitmap(source),
+    ...variants.map(async (variant) => {
+      const response = await fetch(photoImageUrl(variant.storedId))
+      if (!response.ok) throw new Error('Не удалось загрузить картинку для голосования')
+      return createImageBitmap(await response.blob())
+    }),
+  ])
+
+  ctx.textAlign = 'center'
+  ctx.textBaseline = 'middle'
+  bitmaps.forEach((bitmap, index) => {
+    const x = GAP + (index % COLS) * (CELL + GAP)
+    const y = GAP + Math.floor(index / COLS) * (CELL + GAP)
+    ctx.drawImage(bitmap, x, y, CELL, CELL)
+    bitmap.close()
+    if (index === 0) {
+      ctx.fillStyle = '#111111'
+      ctx.fillRect(x + 8, y + 8, 168, 44)
+      ctx.fillStyle = '#ffffff'
+      ctx.font = 'bold 26px sans-serif'
+      ctx.fillText('ИСХОДНИК', x + 92, y + 31)
+    } else {
+      ctx.beginPath()
+      ctx.arc(x + 42, y + 42, 32, 0, Math.PI * 2)
+      ctx.fillStyle = '#111111'
+      ctx.fill()
+      ctx.lineWidth = 3
+      ctx.strokeStyle = '#ffffff'
+      ctx.stroke()
+      ctx.fillStyle = '#ffffff'
+      ctx.font = 'bold 34px sans-serif'
+      ctx.fillText(String(variants[index - 1].n), x + 42, y + 44)
+    }
+  })
+
+  return new Promise((resolve, reject) =>
+    canvas.toBlob(
+      (blob) => (blob ? resolve(blob) : reject(new Error('Не удалось собрать сводную картинку'))),
+      'image/jpeg',
+      0.85,
+    ),
+  )
 }
 
 const ideas = [
@@ -161,6 +271,9 @@ function Studio({ onLocked }: { onLocked: () => void }) {
   const [failedId, setFailedId] = useState<string | null>(null)
   const [chainRunning, setChainRunning] = useState(false)
   const [stopping, setStopping] = useState(false)
+  const [tournament, setTournament] = useState<Tournament | null>(null)
+  const [tourRunning, setTourRunning] = useState(false)
+  const [extra, setExtra] = useState(TOURNAMENT_MIN_EXTRA)
   const stopRef = useRef(false)
   const artRef = useRef<HTMLDivElement>(null)
   const urls = useRef<string[]>([])
@@ -171,6 +284,10 @@ function Studio({ onLocked }: { onLocked: () => void }) {
   const sourceFailed = failedId === productId
   const loadingVersions = !loadedIds.includes(productId) && loadFailed !== productId
   const shown = versions.filter((version) => version.productId === productId)
+  // Версии текущего турнира показываем в его разделе, остальные (и старые турниры) в общем списке
+  const tourId = tournament && tournament.productId === productId ? tournament.id : null
+  const tourVersions = tourId ? shown.filter((version) => version.tour?.id === tourId) : []
+  const listed = tourId ? shown.filter((version) => version.tour?.id !== tourId) : shown
 
   useEffect(() => {
     document.title = 'Фотостудия — Ёлкино'
@@ -433,6 +550,159 @@ function Studio({ onLocked }: { onLocked: () => void }) {
     }
   }
 
+  function patchTour(id: string, changes: Partial<NonNullable<Version['tour']>>) {
+    setVersions((list) =>
+      list.map((version) =>
+        version.id === id ? { ...version, tour: { ...version.tour!, ...changes } } : version,
+      ),
+    )
+  }
+
+  /**
+   * «Турнир картинок». Старт сразу с двух картинок: А — по промпту как есть, Б — по промпту, который ИИ
+   * поправил до генерации. От каждой Gemma делает ещё `extra` вариантов: смотрит на картинку, называет,
+   * что не так, и дописывает в промпт строку (прежние строки не удаляются). Ветки идут параллельно.
+   * Потом три зрячие модели смотрят на сводную картинку всех вариантов и голосуют за лучший.
+   */
+  async function startTournament() {
+    const text = prompt.trim()
+    if (!text || !source || busy) return
+    const blob = source.blob
+    const id = crypto.randomUUID()
+    const tourProduct = productId
+    const steps = extra
+
+    stopRef.current = false
+    setStopping(false)
+    setBusy(true)
+    setTourRunning(true)
+    setTournament({
+      id,
+      productId: tourProduct,
+      original: text,
+      extra: steps,
+      phase: 'preparing',
+      votes: {},
+    })
+    const update = (changes: Partial<Tournament>) =>
+      setTournament((current) => (current && current.id === id ? { ...current, ...changes } : current))
+    const setVote = (model: string, vote: Tournament['votes'][string]) =>
+      setTournament((current) =>
+        current && current.id === id ? { ...current, votes: { ...current.votes, [model]: vote } } : current,
+      )
+
+    /** Готовые картинки: только они идут на голосование */
+    const finished: { n: number; storedId: string }[] = []
+    let number = Math.max(0, ...shown.map((item) => item.number))
+
+    async function runBranch(label: Branch, startRu: string, startEn: string) {
+      let ru = startRu
+      let en = startEn
+      let last: { id: string; storedId: string } | null = null
+      let working: string | null = null
+      let stage: 'critique' | 'generate' = 'generate'
+      // Нумерация вариантов известна заранее: А — 1…steps+1, Б — дальше
+      const first = label === 'А' ? 1 : steps + 2
+      try {
+        for (let step = 0; step <= steps; step++) {
+          if (stopRef.current) return
+          if (last) {
+            stage = 'critique'
+            working = last.id
+            patchTour(last.id, { critiquing: true })
+            const critique = await critiquePhoto({
+              source: blob,
+              versionId: last.storedId,
+              productId: tourProduct,
+              originalRu: text,
+              promptRu: ru,
+              english: en,
+            })
+            ru = `${ru}\n${critique.lineRu}`
+            en = `${en}\n${critique.lineEn}`
+            patchTour(last.id, { critiquing: false, problem: critique.problem, added: critique.lineRu })
+            if (stopRef.current) return
+          }
+
+          stage = 'generate'
+          const version: Version = {
+            id: crypto.randomUUID(),
+            productId: tourProduct,
+            number: ++number,
+            prompt: ru,
+            english: en,
+            status: 'generating',
+            tour: { id, branch: label, step, n: first + step },
+          }
+          working = version.id
+          setVersions((list) => [version, ...list])
+          const made = await generate(version, blob)
+          number = Math.max(number, made.number)
+          last = { id: version.id, storedId: made.storedId }
+          finished.push({ n: first + step, storedId: made.storedId })
+        }
+      } catch (cause) {
+        if (cause instanceof UnauthorizedError) onLocked()
+        const message = cause instanceof Error ? cause.message : 'Неизвестная ошибка'
+        if (working) {
+          if (stage === 'generate') patch(working, { status: 'error', error: message })
+          patchTour(working, { critiquing: false, error: message })
+        }
+      }
+    }
+
+    try {
+      // Перевод (ветка А) и правка ИИ (ветка Б) не зависят друг от друга
+      const [english, improved] = await Promise.all([
+        translatePrompt(text, tourProduct),
+        improvePrompt(text, tourProduct),
+      ])
+      update({ improved, phase: 'drawing' })
+      if (stopRef.current) return update({ phase: 'stopped' })
+
+      await Promise.all([runBranch('А', text, english), runBranch('Б', improved.ru, improved.en)])
+      if (stopRef.current) return update({ phase: 'stopped' })
+      if (finished.length < 2) {
+        return update({ phase: 'failed', error: 'Не набралось двух картинок для голосования.' })
+      }
+
+      update({ phase: 'voting' })
+      const variants = [...finished].sort((a, b) => a.n - b.n)
+      const sheet = await buildSheet(blob, variants)
+      await Promise.all(
+        VOTE_MODELS.map(async (model) => {
+          setVote(model.id, { status: 'voting' })
+          try {
+            const vote = await votePhoto({
+              sheet,
+              model: model.id,
+              numbers: variants.map((variant) => variant.n),
+              request: text,
+            })
+            setVote(model.id, { status: 'done', winner: vote.winner, reason: vote.reason })
+          } catch (cause) {
+            if (cause instanceof UnauthorizedError) onLocked()
+            setVote(model.id, {
+              status: 'error',
+              error: cause instanceof Error ? cause.message : 'Неизвестная ошибка',
+            })
+          }
+        }),
+      )
+      update({ phase: 'done' })
+    } catch (cause) {
+      if (cause instanceof UnauthorizedError) onLocked()
+      update({
+        phase: 'failed',
+        error: cause instanceof Error ? cause.message : 'Неизвестная ошибка',
+      })
+    } finally {
+      setBusy(false)
+      setTourRunning(false)
+      setStopping(false)
+    }
+  }
+
   function create() {
     const text = prompt.trim()
     if (!text || !source || busy) return
@@ -557,7 +827,7 @@ function Studio({ onLocked }: { onLocked: () => void }) {
             {busy && !chainRunning ? <Spinner /> : <SparklesIcon />}
             Создать
           </Button>
-          {chainRunning ? (
+          {chainRunning || tourRunning ? (
             <Button
               variant="outline"
               size="lg"
@@ -571,16 +841,54 @@ function Studio({ onLocked }: { onLocked: () => void }) {
               {stopping ? 'Остановим после этого шага…' : 'Остановить после этого шага'}
             </Button>
           ) : (
-            <Button variant="outline" size="lg" disabled={!canCreate} onClick={createChecked}>
-              <RefreshCwIcon />
-              Создать с проверкой
-            </Button>
+            <>
+              <Button variant="outline" size="lg" disabled={!canCreate} onClick={createChecked}>
+                <RefreshCwIcon />
+                Создать с проверкой
+              </Button>
+              <div className="grid gap-2">
+                <Label htmlFor="extra">Вариантов сверх стартового в каждой ветке турнира</Label>
+                <NativeSelect
+                  id="extra"
+                  value={extra}
+                  onChange={(event) => setExtra(Number(event.target.value))}
+                >
+                  {Array.from(
+                    { length: TOURNAMENT_MAX_EXTRA - TOURNAMENT_MIN_EXTRA + 1 },
+                    (_, index) => TOURNAMENT_MIN_EXTRA + index,
+                  ).map((count) => (
+                    <NativeSelectOption key={count} value={count}>
+                      {count}
+                    </NativeSelectOption>
+                  ))}
+                </NativeSelect>
+                <Button variant="outline" size="lg" disabled={!canCreate} onClick={startTournament}>
+                  <TrophyIcon />
+                  Турнир картинок
+                </Button>
+              </div>
+            </>
           )}
           <p className="text-sm text-muted-foreground">
             «Создать с проверкой» рисует, проверяет по вопросам и при ответе «нет» дописывает в промпт
             строку и рисует заново. Не больше {MAX_CHAIN_ATTEMPTS} картинок.
           </p>
+          <p className="text-sm text-muted-foreground">
+            «Турнир картинок» рисует {2 * (extra + 1)} картинок: две ветки (ваш промпт как есть и
+            промпт, который поправил ИИ), в каждой старт и {extra} варианта. Потом три модели
+            голосуют за лучшую.
+          </p>
         </section>
+
+        {tournament && tournament.productId === productId && (
+          <TournamentPanel
+            tournament={tournament}
+            versions={tourVersions}
+            product={product}
+            disabled={busy || !source}
+            onCheck={(version) => source && void check(version, source.blob)}
+          />
+        )}
 
         <section aria-label="Версии" className="grid gap-4">
           <h2 className="text-lg font-semibold">Версии: {product.name}</h2>
@@ -604,8 +912,8 @@ function Studio({ onLocked }: { onLocked: () => void }) {
             </Alert>
           )}
 
-          {shown.length === 0 ? (
-            loadingVersions ? (
+          {listed.length === 0 ? (
+            tourVersions.length > 0 ? null : loadingVersions ? (
               <div className="grid justify-items-center gap-3 p-6 text-muted-foreground">
                 <Spinner className="size-6" aria-label="Загружаем версии" />
                 <p>Загружаем версии…</p>
@@ -617,7 +925,7 @@ function Studio({ onLocked }: { onLocked: () => void }) {
             )
           ) : (
             <ul className="grid gap-4 sm:grid-cols-2">
-              {shown.map((version) => (
+              {listed.map((version) => (
                 <li key={version.id}>
                   <VersionCard
                     version={version}
@@ -713,24 +1021,207 @@ export default function PhotoStudio() {
   return <Studio onLocked={() => setAccess('locked')} />
 }
 
+const phaseText: Record<Tournament['phase'], string> = {
+  preparing: 'Переводим промпт и просим ИИ его поправить…',
+  drawing: 'Рисуем две ветки: после каждой картинки Gemma разбирает её и правит промпт…',
+  voting: 'Три модели смотрят на сводную картинку и голосуют…',
+  done: 'Турнир закончен.',
+  stopped: 'Турнир остановлен вручную, голосования не будет.',
+  failed: 'Турнир не удался.',
+}
+
+function TournamentPanel({
+  tournament,
+  versions,
+  product,
+  disabled,
+  onCheck,
+}: {
+  tournament: Tournament
+  versions: Version[]
+  product: Product
+  disabled: boolean
+  onCheck: (version: Version) => void
+}) {
+  const running = ['preparing', 'drawing', 'voting'].includes(tournament.phase)
+  const branchOf = (n: number) => versions.find((version) => version.tour?.n === n)?.tour?.branch
+  const nameOf = (n: number) => `№ ${n}${branchOf(n) ? ` (ветка ${branchOf(n)})` : ''}`
+
+  // Счёт голосов: сколько моделей назвали каждый вариант
+  const counts = new Map<number, number>()
+  for (const vote of Object.values(tournament.votes)) {
+    if (vote.status === 'done' && vote.winner !== undefined) {
+      counts.set(vote.winner, (counts.get(vote.winner) ?? 0) + 1)
+    }
+  }
+  const score = [...counts].sort((a, b) => b[1] - a[1] || a[0] - b[0])
+  const top = score[0]?.[1] ?? 0
+  const leaders = score.filter(([, count]) => count === top).map(([n]) => n)
+  const decided = tournament.phase === 'done'
+  const noVotes = versions
+    .map((version) => version.tour!.n)
+    .filter((n) => !counts.has(n))
+    .sort((a, b) => a - b)
+  const voted = Object.values(tournament.votes).filter((vote) => vote.status === 'done').length
+
+  return (
+    <section aria-label="Турнир" className="grid gap-4">
+      <div className="grid gap-1">
+        <h2 className="text-lg font-semibold">Турнир: {product.name}</h2>
+        <p
+          role="status"
+          className={`flex items-center gap-2 text-sm ${tournament.phase === 'failed' ? 'text-destructive' : 'text-muted-foreground'}`}
+        >
+          {running && <Spinner aria-hidden="true" />}
+          {tournament.phase === 'failed' && tournament.error
+            ? `${phaseText.failed} ${tournament.error}`
+            : phaseText[tournament.phase]}
+        </p>
+      </div>
+
+      <div className="grid gap-3 sm:grid-cols-2">
+        <div className="grid content-start gap-0.5 rounded-lg border p-3 text-sm">
+          <span className="text-muted-foreground">{branchTitle['А']}</span>
+          <p className="break-words whitespace-pre-line">{tournament.original}</p>
+        </div>
+        <div className="grid content-start gap-0.5 rounded-lg border p-3 text-sm">
+          <span className="text-muted-foreground">{branchTitle['Б']}</span>
+          {tournament.improved ? (
+            <p className="break-words whitespace-pre-line">{tournament.improved.ru}</p>
+          ) : (
+            <p className="text-muted-foreground">
+              {tournament.phase === 'preparing' ? 'Правим…' : 'Не получилось поправить.'}
+            </p>
+          )}
+        </div>
+      </div>
+
+      {(['А', 'Б'] as const).map((label) => {
+        const branch = versions
+          .filter((version) => version.tour?.branch === label)
+          .sort((a, b) => a.tour!.n - b.tour!.n)
+        if (branch.length === 0) return null
+        return (
+          <div key={label} className="grid gap-3">
+            <h3 className="font-medium">{branchTitle[label]}</h3>
+            <ul className="grid gap-4 sm:grid-cols-2">
+              {branch.map((version) => (
+                <li key={version.id}>
+                  <VersionCard
+                    version={version}
+                    productId={product.id}
+                    disabled={disabled}
+                    onRetry={() => {}}
+                    onCheck={() => onCheck(version)}
+                    votes={Object.keys(tournament.votes).length > 0 ? (counts.get(version.tour!.n) ?? 0) : undefined}
+                    winner={decided && leaders.length === 1 && leaders[0] === version.tour!.n}
+                  />
+                </li>
+              ))}
+            </ul>
+          </div>
+        )
+      })}
+
+      {Object.keys(tournament.votes).length > 0 && (
+        <div aria-label="Голосование" className="grid gap-3 rounded-lg border p-3 sm:p-4">
+          <h3 className="font-medium">Голосование трёх моделей</h3>
+          <ul className="grid gap-2 text-sm">
+            {VOTE_MODELS.map((model) => {
+              const vote = tournament.votes[model.id]
+              return (
+                <li key={model.id} className="grid gap-0.5">
+                  <p className="font-medium">
+                    {model.name}
+                    {vote?.status === 'done' && vote.winner !== undefined && (
+                      <span className="font-normal"> → {nameOf(vote.winner)}</span>
+                    )}
+                  </p>
+                  {vote?.status === 'voting' && (
+                    <p className="flex items-center gap-2 text-muted-foreground">
+                      <Spinner aria-hidden="true" />
+                      Смотрит и выбирает…
+                    </p>
+                  )}
+                  {vote?.status === 'done' && (
+                    <p className="text-muted-foreground break-words">{vote.reason}</p>
+                  )}
+                  {vote?.status === 'error' && (
+                    <p className="text-destructive break-words">{vote.error}</p>
+                  )}
+                </li>
+              )
+            })}
+          </ul>
+
+          <div className="grid gap-1 border-t pt-3 text-sm">
+            <p className="font-medium">
+              Счёт голосов
+              {voted > 0 && ` (проголосовали ${voted} из ${VOTE_MODELS.length})`}
+            </p>
+            {score.length > 0 ? (
+              <ul aria-label="Счёт голосов">
+                {score.map(([n, count]) => (
+                  <li key={n}>
+                    {nameOf(n)}: <span className="font-medium">{count}</span>
+                  </li>
+                ))}
+              </ul>
+            ) : (
+              <p className="text-muted-foreground">Голосов пока нет.</p>
+            )}
+            {score.length > 0 && noVotes.length > 0 && (
+              <p className="text-muted-foreground">
+                Без голосов: {noVotes.map((n) => `№ ${n}`).join(', ')}
+              </p>
+            )}
+            {decided && leaders.length === 1 && (
+              <p className="font-medium">
+                Победитель: {nameOf(leaders[0])}, голосов {top} из {voted}.
+              </p>
+            )}
+            {decided && leaders.length > 1 && (
+              <p className="font-medium">
+                Ничья: {leaders.map(nameOf).join(' и ')}, голосов по {top}.
+              </p>
+            )}
+            {decided && leaders.length === 0 && (
+              <p className="font-medium text-destructive">
+                Ни одна модель не проголосовала, победителя нет.
+              </p>
+            )}
+          </div>
+        </div>
+      )}
+    </section>
+  )
+}
+
 function VersionCard({
   version,
   productId,
   disabled,
   onRetry,
   onCheck,
+  votes,
+  winner,
 }: {
   version: Version
   productId: string
   disabled: boolean
   onRetry: () => void
   onCheck: () => void
+  /** Сколько голосов набрал вариант турнира (когда голосование уже идёт) */
+  votes?: number
+  winner?: boolean
 }) {
   const working = version.status === 'translating' || version.status === 'generating'
   const checking = version.check?.status === 'checking'
 
   return (
-    <Card className="h-full gap-0 py-0 shadow-xs dark:ring-foreground/15">
+    <Card
+      className={`h-full gap-0 py-0 shadow-xs dark:ring-foreground/15 ${winner ? 'ring-2! ring-primary!' : ''}`}
+    >
       <div className="grid aspect-square place-items-center border-b bg-muted/50">
         {version.status === 'done' && version.url ? (
           <img
@@ -780,6 +1271,35 @@ function VersionCard({
         </Alert>
       )}
 
+      {version.tour?.critiquing && (
+        <p
+          role="status"
+          className="flex items-center gap-2 border-b p-3 text-sm text-muted-foreground sm:p-4"
+        >
+          <Spinner aria-hidden="true" />
+          Gemma смотрит на картинку и правит промпт…
+        </p>
+      )}
+      {version.tour?.problem && (
+        <div className="grid gap-0.5 border-b bg-muted/40 p-3 text-sm sm:p-4">
+          <span className="text-muted-foreground">Что Gemma заметила на этой картинке</span>
+          <p className="font-medium break-words">{version.tour.problem}</p>
+          {version.tour.added && (
+            <>
+              <span className="mt-1 text-muted-foreground">
+                Дописано в промпт для следующего варианта
+              </span>
+              <p className="font-medium break-words">{version.tour.added}</p>
+            </>
+          )}
+        </div>
+      )}
+      {version.tour?.error && version.status === 'done' && (
+        <Alert variant="destructive" className="m-3 w-auto sm:m-4">
+          <TriangleAlertIcon />
+          <AlertDescription>Ветка остановилась: {version.tour.error}</AlertDescription>
+        </Alert>
+      )}
       {version.chain?.refining && (
         <p
           role="status"
@@ -828,8 +1348,20 @@ function VersionCard({
 
       <CardContent className="grid gap-2 p-3 sm:p-4">
         <p className="font-medium">
-          Версия {version.number}
+          {version.tour
+            ? `№ ${version.tour.n} · ветка ${version.tour.branch} · ${version.tour.step === 0 ? 'старт' : `вариант ${version.tour.step}`}`
+            : `Версия ${version.number}`}
           {version.chain && ` · попытка ${version.chain.attempt} из ${MAX_CHAIN_ATTEMPTS}`}
+          {votes !== undefined && (
+            <span className="ml-2 rounded-full bg-muted px-2 py-0.5 align-middle text-xs font-medium">
+              Голосов: {votes}
+            </span>
+          )}
+          {winner && (
+            <span className="ml-2 rounded-full bg-primary px-2 py-0.5 align-middle text-xs font-medium text-primary-foreground">
+              Победитель
+            </span>
+          )}
           {version.chain?.best && (
             <span className="ml-2 rounded-full bg-primary/10 px-2 py-0.5 align-middle text-xs font-medium text-primary">
               Лучшая попытка
@@ -863,7 +1395,7 @@ function VersionCard({
             </Button>
           </div>
         )}
-        {version.status === 'error' && (
+        {version.status === 'error' && !version.tour && (
           <Button variant="outline" className="mt-1" disabled={disabled} onClick={onRetry}>
             <RotateCcwIcon />
             Повторить

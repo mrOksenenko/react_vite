@@ -2,10 +2,13 @@ import type { ConsultantResponse, HistoryMessage } from '../shared/consultant'
 import type { ConfirmItem, ConfirmedOrder } from '../shared/order'
 import type { OrderRequest, OrderResponse, Product } from '../shared/catalog'
 import type {
+  CritiqueResponse,
+  ImproveResponse,
   PhotoCheckResponse,
   PhotoVersion,
   RefineResponse,
   TranslateResponse,
+  VoteResponse,
 } from '../shared/photo'
 
 export async function fetchProducts(): Promise<Product[]> {
@@ -204,4 +207,64 @@ export async function studioLogin(secret: string): Promise<void> {
 
 export async function studioLogout(): Promise<void> {
   await fetch('/api/studio/logout', { method: 'POST' }).catch(() => undefined)
+}
+
+/** Ветка Б турнира: ИИ правит промпт до генерации (по-русски и по-английски). */
+export async function improvePrompt(prompt: string, productId: string): Promise<ImproveResponse> {
+  const response = await fetch('/api/photo/improve', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ prompt, productId }),
+  }).catch(() => {
+    throw new Error('Нет связи с сервером. Попробуйте ещё раз.')
+  })
+
+  if (!response.ok) throw await errorOf(response, 'Не удалось поправить промпт')
+  return response.json()
+}
+
+/** Шаг ветки турнира: ИИ смотрит на сохранённую версию, называет проблему и пишет строку для промпта. */
+export async function critiquePhoto(input: {
+  source: Blob
+  versionId: string
+  productId: string
+  originalRu: string
+  promptRu: string
+  english: string
+}): Promise<CritiqueResponse> {
+  const form = new FormData()
+  form.append('source', input.source, 'source.png')
+  form.append('versionId', input.versionId)
+  form.append('productId', input.productId)
+  form.append('originalRu', input.originalRu)
+  form.append('promptRu', input.promptRu)
+  form.append('english', input.english)
+
+  const response = await fetch('/api/photo/critique', { method: 'POST', body: form }).catch(() => {
+    throw new Error('Нет связи с сервером. Попробуйте ещё раз.')
+  })
+
+  if (!response.ok) throw await errorOf(response, 'Не удалось разобрать картинку')
+  return response.json()
+}
+
+/** Голос одной модели (из VOTE_MODELS) по сводной картинке всех вариантов. */
+export async function votePhoto(input: {
+  sheet: Blob
+  model: string
+  numbers: number[]
+  request: string
+}): Promise<VoteResponse> {
+  const form = new FormData()
+  form.append('sheet', input.sheet, 'sheet.jpg')
+  form.append('model', input.model)
+  form.append('numbers', input.numbers.join(','))
+  form.append('request', input.request)
+
+  const response = await fetch('/api/photo/vote', { method: 'POST', body: form }).catch(() => {
+    throw new Error('Нет связи с сервером. Попробуйте ещё раз.')
+  })
+
+  if (!response.ok) throw await errorOf(response, 'Модель не смогла проголосовать')
+  return response.json()
 }
