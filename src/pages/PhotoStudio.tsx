@@ -1,4 +1,5 @@
 import {
+  ArrowDownIcon,
   ArrowLeftIcon,
   CheckIcon,
   DownloadIcon,
@@ -49,6 +50,13 @@ import { Card, CardContent } from '@/components/ui/card'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { NativeSelect, NativeSelectOption } from '@/components/ui/native-select'
+import {
+  Sheet,
+  SheetContent,
+  SheetDescription,
+  SheetHeader,
+  SheetTitle,
+} from '@/components/ui/sheet'
 import { Spinner } from '@/components/ui/spinner'
 import { Textarea } from '@/components/ui/textarea'
 import { useTheme } from '../useTheme'
@@ -876,6 +884,7 @@ function Studio({ onLocked }: { onLocked: () => void }) {
               tournament={tournament}
               versions={tourVersions}
               product={product}
+              sourceUrl={source?.url}
               disabled={busy || !source}
               onCheck={(version) => source && void check(version, source.blob)}
               onLike={toggleLike}
@@ -1027,6 +1036,7 @@ function TournamentPanel({
   tournament,
   versions,
   product,
+  sourceUrl,
   disabled,
   onCheck,
   onLike,
@@ -1034,10 +1044,13 @@ function TournamentPanel({
   tournament: Tournament
   versions: Version[]
   product: Product
+  /** Исходное фото: корень графа */
+  sourceUrl?: string
   disabled: boolean
   onCheck: (version: Version) => void
   onLike: (n: number) => void
 }) {
+  const [openN, setOpenN] = useState<number | null>(null)
   const running = ['preparing', 'drawing', 'voting'].includes(tournament.phase)
   const branchOf = (n: number) => versions.find((version) => version.tour?.n === n)?.tour?.branch
   const nameOf = (n: number) => `№ ${n}${branchOf(n) ? ` (ветка ${branchOf(n)})` : ''}`
@@ -1074,51 +1087,125 @@ function TournamentPanel({
         </p>
       </div>
 
-      <div className="grid gap-3 sm:grid-cols-2">
-        <div className="grid content-start gap-0.5 rounded-lg border p-3 text-sm">
-          <span className="text-muted-foreground">{branchTitle['А']}</span>
-          <p className="break-words whitespace-pre-line">{tournament.original}</p>
-        </div>
-        <div className="grid content-start gap-0.5 rounded-lg border p-3 text-sm">
-          <span className="text-muted-foreground">{branchTitle['Б']}</span>
-          {tournament.improved ? (
-            <p className="break-words whitespace-pre-line">{tournament.improved.ru}</p>
-          ) : (
-            <p className="text-muted-foreground">
-              {tournament.phase === 'preparing' ? 'Правим…' : 'Не получилось поправить.'}
-            </p>
-          )}
-        </div>
-      </div>
+      <p className="-mt-2 text-xs text-muted-foreground">
+        Нажмите на картинку: откроются её промпт, проверка и «Скачать». Сердечко — «Мне нравится».
+      </p>
 
-      {(['А', 'Б'] as const).map((label) => {
-        const branch = versions
-          .filter((version) => version.tour?.branch === label)
-          .sort((a, b) => a.tour!.n - b.tour!.n)
-        if (branch.length === 0) return null
-        return (
-          <div key={label} className="grid gap-3">
-            <h3 className="font-medium">{branchTitle[label]}</h3>
-            <ul className="grid gap-4 sm:grid-cols-2">
-              {branch.map((version) => (
-                <li key={version.id}>
+      <div aria-label="Граф турнира" className="grid">
+        <div className="mx-auto grid w-24 gap-1 text-center text-xs sm:w-28">
+          <div className="grid aspect-square place-items-center overflow-hidden rounded-lg border bg-muted/50">
+            {sourceUrl ? (
+              <img src={sourceUrl} alt={`Исходное фото: ${product.name}`} className="size-full object-contain" />
+            ) : (
+              <Spinner aria-hidden="true" />
+            )}
+          </div>
+          <span className="text-muted-foreground">Исходник</span>
+        </div>
+
+        <div className="mx-auto h-3 w-px bg-border" aria-hidden="true" />
+        <div className="grid h-4 grid-cols-2 gap-3" aria-hidden="true">
+          <div className="relative">
+            <span className="absolute top-0 right-[-0.375rem] left-1/2 h-px bg-border" />
+            <span className="absolute top-0 bottom-0 left-1/2 w-px bg-border" />
+          </div>
+          <div className="relative">
+            <span className="absolute top-0 right-1/2 left-[-0.375rem] h-px bg-border" />
+            <span className="absolute top-0 right-1/2 bottom-0 w-px bg-border" />
+          </div>
+        </div>
+
+        <div className="grid grid-cols-2 items-start gap-3">
+          {(['А', 'Б'] as const).map((label) => {
+            const branch = versions
+              .filter((version) => version.tour?.branch === label)
+              .sort((a, b) => a.tour!.n - b.tour!.n)
+            return (
+              <div key={label} aria-label={branchTitle[label]} className="mx-auto grid w-full min-w-0 max-w-56 justify-items-stretch">
+                <BranchHead
+                  branch={label}
+                  text={label === 'А' ? tournament.original : tournament.improved?.ru}
+                  fallback={tournament.phase === 'preparing' ? 'Правим…' : 'Не получилось поправить.'}
+                />
+                {branch.map((version, index) => {
+                  const n = version.tour!.n
+                  const next = branch[index + 1]
+                  return (
+                    <div key={version.id} className="grid justify-items-stretch">
+                      <Edge
+                        label={index === 0 ? undefined : branch[index - 1].tour?.added}
+                        busy={index > 0 && !!branch[index - 1].tour?.critiquing}
+                      />
+                      <TourNode
+                        version={version}
+                        votes={Object.keys(tournament.votes).length > 0 ? (counts.get(n) ?? 0) : undefined}
+                        winner={decided && leaders.length === 1 && leaders[0] === n}
+                        voters={VOTE_MODELS.filter((model) => {
+                          const vote = tournament.votes[model.id]
+                          return vote?.status === 'done' && vote.winner === n
+                        }).map((model) => model.name)}
+                        liked={tournament.liked === n}
+                        onOpen={() => setOpenN(n)}
+                        onLike={() => onLike(n)}
+                      />
+                      {!next && (version.tour?.added || version.tour?.critiquing) && (
+                        <Edge label={version.tour?.added} busy={!!version.tour?.critiquing} last />
+                      )}
+                    </div>
+                  )
+                })}
+              </div>
+            )
+          })}
+        </div>
+
+        {(Object.keys(tournament.votes).length > 0 || ['preparing', 'drawing'].includes(tournament.phase)) && (
+          <>
+            <div className="grid h-4 grid-cols-2 gap-3" aria-hidden="true">
+              <div className="relative">
+                <span className="absolute right-[-0.375rem] bottom-0 left-1/2 h-px bg-border" />
+                <span className="absolute top-0 bottom-0 left-1/2 w-px bg-border" />
+              </div>
+              <div className="relative">
+                <span className="absolute right-1/2 bottom-0 left-[-0.375rem] h-px bg-border" />
+                <span className="absolute top-0 right-1/2 bottom-0 w-px bg-border" />
+              </div>
+            </div>
+            <div className="mx-auto h-3 w-px bg-border" aria-hidden="true" />
+            <ArrowDownIcon className="mx-auto -mt-1 mb-1 size-4 text-muted-foreground" aria-hidden="true" />
+          </>
+        )}
+      </div>
+      <Sheet open={openN !== null} onOpenChange={(open) => !open && setOpenN(null)}>
+        <SheetContent className="w-full! gap-0 overflow-y-auto sm:max-w-md!">
+          {(() => {
+            const version = versions.find((item) => item.tour?.n === openN)
+            if (!version) return null
+            const n = version.tour!.n
+            return (
+              <>
+                <SheetHeader className="pr-14">
+                  <SheetTitle>Вариант № {n}</SheetTitle>
+                  <SheetDescription>{branchTitle[version.tour!.branch]}</SheetDescription>
+                </SheetHeader>
+                <div className="p-4 pt-0">
                   <VersionCard
                     version={version}
                     productId={product.id}
                     disabled={disabled}
                     onRetry={() => {}}
                     onCheck={() => onCheck(version)}
-                    liked={tournament.liked === version.tour!.n}
-                    onLike={() => onLike(version.tour!.n)}
-                    votes={Object.keys(tournament.votes).length > 0 ? (counts.get(version.tour!.n) ?? 0) : undefined}
-                    winner={decided && leaders.length === 1 && leaders[0] === version.tour!.n}
+                    liked={tournament.liked === n}
+                    onLike={() => onLike(n)}
+                    votes={Object.keys(tournament.votes).length > 0 ? (counts.get(n) ?? 0) : undefined}
+                    winner={decided && leaders.length === 1 && leaders[0] === n}
                   />
-                </li>
-              ))}
-            </ul>
-          </div>
-        )
-      })}
+                </div>
+              </>
+            )
+          })()}
+        </SheetContent>
+      </Sheet>
 
       {Object.keys(tournament.votes).length > 0 && (
         <div aria-label="Голосование" className="grid gap-3 rounded-lg border p-3 sm:p-4">
@@ -1214,6 +1301,137 @@ function TournamentPanel({
         </div>
       )}
     </section>
+  )
+}
+
+/** Верх ветки графа: чей это промпт */
+function BranchHead({ branch, text, fallback }: { branch: Branch; text?: string; fallback: string }) {
+  const [open, setOpen] = useState(false)
+  return (
+    <div className="grid content-start gap-1 rounded-lg border bg-card p-2.5 text-xs sm:p-3 sm:text-sm">
+      <span className="font-medium">{branchTitle[branch]}</span>
+      {text ? (
+        <>
+          <p className={`break-words whitespace-pre-line text-muted-foreground ${open ? '' : 'line-clamp-3'}`}>
+            {text}
+          </p>
+          <button
+            type="button"
+            aria-expanded={open}
+            onClick={() => setOpen(!open)}
+            className="justify-self-start text-primary underline-offset-2 hover:underline"
+          >
+            {open ? 'Свернуть' : 'Показать полностью'}
+          </button>
+        </>
+      ) : (
+        <p className="text-muted-foreground">{fallback}</p>
+      )}
+    </div>
+  )
+}
+
+/** Стрелка между узлами. На ней видно, что дописали в промпт, чтобы получить следующую картинку */
+function Edge({ label, busy, last }: { label?: string; busy?: boolean; last?: boolean }) {
+  return (
+    <div className="flex min-w-0 flex-col items-center">
+      <div className="h-3 w-px bg-border" aria-hidden="true" />
+      {label ? (
+        <p
+          title={label}
+          className="max-w-full rounded-md border border-dashed bg-muted/40 px-2 py-1 text-center text-xs break-words text-muted-foreground"
+        >
+          <span className="line-clamp-3">
+            <span className="font-medium text-foreground">+ </span>
+            {label}
+          </span>
+        </p>
+      ) : busy ? (
+        <p
+          role="status"
+          className="flex items-center gap-1.5 rounded-md border border-dashed px-2 py-1 text-xs text-muted-foreground"
+        >
+          <Spinner aria-hidden="true" />
+          Правит промпт…
+        </p>
+      ) : null}
+      {(label || busy || !last) && <div className="h-3 w-px bg-border" aria-hidden="true" />}
+      <ArrowDownIcon className="-mt-1 size-4 text-muted-foreground" aria-hidden="true" />
+    </div>
+  )
+}
+
+/** Узел графа: картинка с номером. Клик открывает подробности, сердечко ставит «Мне нравится» */
+function TourNode({
+  version,
+  votes,
+  winner,
+  voters,
+  liked,
+  onOpen,
+  onLike,
+}: {
+  version: Version
+  votes?: number
+  winner: boolean
+  /** Какие модели назвали этот вариант лучшим */
+  voters: string[]
+  liked: boolean
+  onOpen: () => void
+  onLike: () => void
+}) {
+  const tour = version.tour!
+  const working = version.status === 'translating' || version.status === 'generating'
+  const done = version.status === 'done' && !!version.url
+  return (
+    <div className="relative min-w-0">
+      <button
+        type="button"
+        onClick={onOpen}
+        aria-label={`Открыть вариант № ${tour.n}, ветка ${tour.branch}`}
+        className={`grid w-full gap-1 rounded-lg border bg-card p-1.5 text-left transition-colors hover:border-primary/60 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none ${winner ? 'ring-2 ring-primary' : ''} ${liked ? 'border-primary' : ''}`}
+      >
+        <div className="relative grid aspect-square place-items-center overflow-hidden rounded-md bg-muted/50">
+          {done ? (
+            <img src={version.url} alt={`Версия ${version.number}`} className="size-full object-contain" />
+          ) : working ? (
+            <Spinner className="size-6 text-muted-foreground" aria-label="Рисуем" />
+          ) : (
+            <TriangleAlertIcon className="size-6 text-destructive" aria-label="Не получилось" />
+          )}
+          <span className="absolute top-1.5 left-1.5 grid size-6 place-items-center rounded-full bg-foreground text-xs font-medium text-background">
+            {tour.n}
+          </span>
+        </div>
+        <div className="flex flex-wrap items-center gap-1 px-0.5 pb-0.5 text-xs">
+          <span className="font-medium">{tour.step === 0 ? 'Старт' : `Вариант ${tour.step}`}</span>
+          {votes !== undefined && (
+            <span className="rounded-full bg-muted px-1.5 py-0.5">Голосов: {votes}</span>
+          )}
+          {winner && (
+            <span className="inline-flex items-center gap-1 rounded-full bg-primary px-1.5 py-0.5 font-medium text-primary-foreground">
+              <TrophyIcon className="size-3" aria-hidden="true" />
+              Победитель
+            </span>
+          )}
+          {tour.error && <span className="text-destructive">Ветка остановилась</span>}
+        </div>
+        {voters.length > 0 && (
+          <p className="px-0.5 pb-0.5 text-xs break-words text-muted-foreground">За: {voters.join(', ')}</p>
+        )}
+      </button>
+      {done && (
+        <button
+          type="button"
+          aria-pressed={liked}
+          aria-label={liked ? `Снять «Мне нравится» с варианта № ${tour.n}` : `Мне нравится: вариант № ${tour.n}`}
+          onClick={onLike}
+          className="absolute top-2.5 right-2.5 grid size-7 place-items-center rounded-full border bg-background/90 hover:bg-background"
+        >
+          <HeartIcon className={`size-4 ${liked ? 'fill-primary text-primary' : ''}`} />
+        </button>
+      )}
+    </div>
   )
 }
 
