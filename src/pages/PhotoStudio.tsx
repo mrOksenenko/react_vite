@@ -12,6 +12,7 @@ import {
   SparklesIcon,
   SquareIcon,
   TriangleAlertIcon,
+  Trash2Icon,
   TrophyIcon,
   XIcon,
 } from 'lucide-react'
@@ -31,7 +32,9 @@ import {
 import {
   UnauthorizedError,
   checkPhoto,
+  checkProportions,
   critiquePhoto,
+  deletePhotoVersion,
   fetchPhotoVersions,
   generatePhoto,
   hasStudioSession,
@@ -71,9 +74,13 @@ interface Tournament {
   productId: string
   /** Промпт, как его написал владелец магазина */
   original: string
-  /** Сколько вариантов сверх стартового делает каждая ветка */
-  extra: number
-  phase: 'preparing' | 'drawing' | 'voting' | 'done' | 'stopped' | 'failed'
+  phase: 'preparing' | 'asking' | 'drawing' | 'voting' | 'done' | 'stopped' | 'failed'
+  /** Реальный размер товара и пропорции: по ним правятся промпты и судят картинки */
+  size?: string
+  /** Вопрос владельцу, если размер определить нельзя (фаза «asking») */
+  question?: string
+  /** Почему размер не определён (шаг не удался или владелец пропустил вопрос) */
+  sizeNote?: string
   /** Промпт после правки ИИ (ветка Б) */
   improved?: { ru: string; en: string }
   /** Голос каждой модели по её id из VOTE_MODELS */
@@ -96,6 +103,8 @@ interface Version {
   error?: string
   /** Номер версии в KV. У только что созданной он отличается от временного `id` браузера */
   storedId?: string
+  /** Когда версия сохранена в KV (по этому времени сервер находит её для удаления) */
+  createdAt?: number
   /** Проверка моделью: ответы на вопросы из worker/photo-questions.ts */
   check?: {
     status: 'checking' | 'done' | 'error'
@@ -133,6 +142,8 @@ interface Version {
     added?: string
     /** Ветка остановилась на этой картинке из-за ошибки */
     error?: string
+    /** Чем кончилась ветка: Gemma довольна картинкой или дошли до предела вариантов */
+    end?: 'satisfied' | 'limit'
   }
 }
 
@@ -259,6 +270,7 @@ function fromStored(stored: PhotoVersion): Version {
     status: 'done',
     url: photoImageUrl(stored.id),
     extension: extensionOf(stored.mime),
+    createdAt: stored.createdAt,
   }
 }
 
@@ -277,9 +289,13 @@ function Studio({ onLocked }: { onLocked: () => void }) {
   const [chainRunning, setChainRunning] = useState(false)
   const [stopping, setStopping] = useState(false)
   const [tournament, setTournament] = useState<Tournament | null>(null)
+  const [deleting, setDeleting] = useState<string[]>([])
+  const [deleteError, setDeleteError] = useState<string | null>(null)
+  const [confirmAll, setConfirmAll] = useState(false)
   const [tourRunning, setTourRunning] = useState(false)
-  const [extra, setExtra] = useState(TOURNAMENT_MIN_EXTRA)
   const stopRef = useRef(false)
+  /** Ждёт ответа владельца на вопрос о пропорциях: строка — ответ, пустая — пропустить, null — остановить */
+  const answerRef = useRef<((answer: string | null) => void) | null>(null)
   const artRef = useRef<HTMLDivElement>(null)
   const urls = useRef<string[]>([])
 
@@ -380,6 +396,7 @@ function Studio({ onLocked }: { onLocked: () => void }) {
     patch(version.id, {
       status: 'done',
       storedId: stored.id,
+      createdAt: stored.createdAt,
       number: stored.number,
       url: photoImageUrl(stored.id),
       extension: extensionOf(stored.mime),
@@ -572,8 +589,9 @@ function Studio({ onLocked }: { onLocked: () => void }) {
 
   /**
    * «Турнир картинок». Старт сразу с двух картинок: А — по промпту как есть, Б — по промпту, который ИИ
-   * поправил до генерации. От каждой Gemma делает ещё `extra` вариантов: смотрит на картинку, называет,
-   * что не так, и дописывает в промпт строку (прежние строки не удаляются). Ветки идут параллельно.
+   * поправил до генерации. От каждой Gemma делает ещё 2–4 варианта: смотрит на картинку, называет,
+   * что не так, и дописывает в промпт строку (прежние строки не удаляются). Ветка кончается, когда
+   * Gemma довольна (но не раньше второго варианта) или на четвёртом. Ветки идут параллельно.
    * Потом три зрячие модели смотрят на сводную картинку всех вариантов и голосуют за лучший.
    */
   async function startTournament() {
@@ -582,7 +600,6 @@ function Studio({ onLocked }: { onLocked: () => void }) {
     const blob = source.blob
     const id = crypto.randomUUID()
     const tourProduct = productId
-    const steps = extra
 
     stopRef.current = false
     setStopping(false)
@@ -592,7 +609,6 @@ function Studio({ onLocked }: { onLocked: () => void }) {
       id,
       productId: tourProduct,
       original: text,
-      extra: steps,
       phase: 'preparing',
       votes: {},
     })
@@ -606,35 +622,17 @@ function Studio({ onLocked }: { onLocked: () => void }) {
     /** Готовые картинки: только они идут на голосование */
     const finished: { n: number; storedId: string }[] = []
     let number = Math.max(0, ...shown.map((item) => item.number))
+    /** Сквозной номер варианта: ветки идут параллельно, поэтому номера выдаём по мере появления картинок */
+    let nextN = 0
 
-    async function runBranch(label: Branch, startRu: string, startEn: string) {
+    async function runBranch(label: Branch, startRu: string, startEn: string, size?: string) {
       let ru = startRu
       let en = startEn
-      let last: { id: string; storedId: string } | null = null
       let working: string | null = null
       let stage: 'critique' | 'generate' = 'generate'
-      // Нумерация вариантов известна заранее: А — 1…steps+1, Б — дальше
-      const first = label === 'А' ? 1 : steps + 2
       try {
-        for (let step = 0; step <= steps; step++) {
+        for (let step = 0; step <= TOURNAMENT_MAX_EXTRA; step++) {
           if (stopRef.current) return
-          if (last) {
-            stage = 'critique'
-            working = last.id
-            patchTour(last.id, { critiquing: true })
-            const critique = await critiquePhoto({
-              source: blob,
-              versionId: last.storedId,
-              productId: tourProduct,
-              originalRu: text,
-              promptRu: ru,
-              english: en,
-            })
-            ru = `${ru}\n${critique.lineRu}`
-            en = `${en}\n${critique.lineEn}`
-            patchTour(last.id, { critiquing: false, problem: critique.problem, added: critique.lineRu })
-            if (stopRef.current) return
-          }
 
           stage = 'generate'
           const version: Version = {
@@ -644,14 +642,41 @@ function Studio({ onLocked }: { onLocked: () => void }) {
             prompt: ru,
             english: en,
             status: 'generating',
-            tour: { id, branch: label, step, n: first + step },
+            tour: { id, branch: label, step, n: ++nextN },
           }
           working = version.id
           setVersions((list) => [version, ...list])
           const made = await generate(version, blob)
           number = Math.max(number, made.number)
-          last = { id: version.id, storedId: made.storedId }
-          finished.push({ n: first + step, storedId: made.storedId })
+          finished.push({ n: version.tour!.n, storedId: made.storedId })
+
+          // Дальше некуда: разбирать последнюю картинку незачем
+          if (step === TOURNAMENT_MAX_EXTRA) {
+            patchTour(version.id, { end: 'limit' })
+            return
+          }
+          if (stopRef.current) return
+
+          stage = 'critique'
+          patchTour(version.id, { critiquing: true })
+          const critique = await critiquePhoto({
+            source: blob,
+            versionId: made.storedId,
+            productId: tourProduct,
+            originalRu: text,
+            promptRu: ru,
+            english: en,
+            size,
+          })
+          // Gemma довольна, и два варианта уже есть: ветка закончена, строку не дописываем
+          if (critique.good && step >= TOURNAMENT_MIN_EXTRA) {
+            patchTour(version.id, { critiquing: false, problem: critique.problem, end: 'satisfied' })
+            return
+          }
+          ru = `${ru}\n${critique.lineRu}`
+          en = `${en}\n${critique.lineEn}`
+          patchTour(version.id, { critiquing: false, problem: critique.problem, added: critique.lineRu })
+          if (stopRef.current) return
         }
       } catch (cause) {
         if (cause instanceof UnauthorizedError) onLocked()
@@ -664,15 +689,45 @@ function Studio({ onLocked }: { onLocked: () => void }) {
     }
 
     try {
+      // Шаг 0: реальные пропорции. Если размер определить нельзя, спрашиваем владельца (один раз)
+      let size: string | undefined
+      try {
+        const found = await checkProportions({ prompt: text, productId: tourProduct })
+        if (found.known) size = found.size
+        else {
+          update({ phase: 'asking', question: found.question })
+          const answer = await new Promise<string | null>((resolve) => {
+            answerRef.current = resolve
+          })
+          answerRef.current = null
+          update({ question: undefined, phase: 'preparing' })
+          if (answer === null || stopRef.current) return update({ phase: 'stopped' })
+          if (answer.trim()) {
+            const again = await checkProportions({ prompt: text, productId: tourProduct, answer: answer.trim() })
+            if (again.known) size = again.size
+          } else {
+            update({ sizeNote: 'Вы пропустили вопрос: пропорции остаются на усмотрение моделей.' })
+          }
+        }
+      } catch (cause) {
+        if (cause instanceof UnauthorizedError) throw cause
+        update({ sizeNote: 'Не удалось определить пропорции, идём без них.' })
+      }
+      update({ size })
+      if (stopRef.current) return update({ phase: 'stopped' })
+
       // Перевод (ветка А) и правка ИИ (ветка Б) не зависят друг от друга
       const [english, improved] = await Promise.all([
         translatePrompt(text, tourProduct),
-        improvePrompt(text, tourProduct),
+        improvePrompt(text, tourProduct, size),
       ])
       update({ improved, phase: 'drawing' })
       if (stopRef.current) return update({ phase: 'stopped' })
 
-      await Promise.all([runBranch('А', text, english), runBranch('Б', improved.ru, improved.en)])
+      await Promise.all([
+        runBranch('А', text, english, size),
+        runBranch('Б', improved.ru, improved.en, size),
+      ])
       if (stopRef.current) return update({ phase: 'stopped' })
       if (finished.length < 2) {
         return update({ phase: 'failed', error: 'Не набралось двух картинок для голосования.' })
@@ -690,6 +745,7 @@ function Studio({ onLocked }: { onLocked: () => void }) {
               model: model.id,
               numbers: variants.map((variant) => variant.n),
               request: text,
+              size,
             })
             setVote(model.id, { status: 'done', winner: vote.winner, reason: vote.reason })
           } catch (cause) {
@@ -712,6 +768,44 @@ function Studio({ onLocked }: { onLocked: () => void }) {
       setBusy(false)
       setTourRunning(false)
       setStopping(false)
+    }
+  }
+
+  /** Убрать версию: сохранённую удаляем и в KV, неудавшуюся просто убираем со страницы */
+  async function removeVersion(version: Version): Promise<boolean> {
+    setDeleteError(null)
+    if (version.status === 'done' && version.createdAt) {
+      setDeleting((ids) => [...ids, version.id])
+      try {
+        await deletePhotoVersion({
+          id: version.storedId ?? version.id,
+          productId: version.productId,
+          createdAt: version.createdAt,
+        })
+      } catch (cause) {
+        if (cause instanceof UnauthorizedError) {
+          onLocked()
+          return false
+        }
+        const message = cause instanceof Error ? cause.message : ''
+        // Сервер говорит «нет такой версии»: её уже удалили, со страницы тоже убираем
+        if (message !== 'Версия не найдена') {
+          setDeleteError(message || 'Не удалось удалить версию')
+          return false
+        }
+      } finally {
+        setDeleting((ids) => ids.filter((id) => id !== version.id))
+      }
+    }
+    setVersions((list) => list.filter((item) => item.id !== version.id))
+    return true
+  }
+
+  async function removeAll() {
+    setConfirmAll(false)
+    for (const version of listed) {
+      if (version.status !== 'done' && version.status !== 'error') continue
+      if (!(await removeVersion(version))) return
     }
   }
 
@@ -831,6 +925,7 @@ function Studio({ onLocked }: { onLocked: () => void }) {
               disabled={stopping}
               onClick={() => {
                 stopRef.current = true
+                answerRef.current?.(null)
                 setStopping(true)
               }}
             >
@@ -843,27 +938,10 @@ function Studio({ onLocked }: { onLocked: () => void }) {
                 <RefreshCwIcon />
                 Создать с проверкой
               </Button>
-              <div className="grid gap-2">
-                <Label htmlFor="extra">Вариантов сверх стартового в каждой ветке турнира</Label>
-                <NativeSelect
-                  id="extra"
-                  value={extra}
-                  onChange={(event) => setExtra(Number(event.target.value))}
-                >
-                  {Array.from(
-                    { length: TOURNAMENT_MAX_EXTRA - TOURNAMENT_MIN_EXTRA + 1 },
-                    (_, index) => TOURNAMENT_MIN_EXTRA + index,
-                  ).map((count) => (
-                    <NativeSelectOption key={count} value={count}>
-                      {count}
-                    </NativeSelectOption>
-                  ))}
-                </NativeSelect>
-                <Button variant="outline" size="lg" disabled={!canCreate} onClick={startTournament}>
-                  <TrophyIcon />
-                  Турнир картинок
-                </Button>
-              </div>
+              <Button variant="outline" size="lg" disabled={!canCreate} onClick={startTournament}>
+                <TrophyIcon />
+                Турнир картинок
+              </Button>
             </>
           )}
           <p className="text-sm text-muted-foreground">
@@ -871,9 +949,9 @@ function Studio({ onLocked }: { onLocked: () => void }) {
             строку и рисует заново. Не больше {MAX_CHAIN_ATTEMPTS} картинок.
           </p>
           <p className="text-sm text-muted-foreground">
-            «Турнир картинок» рисует {2 * (extra + 1)} картинок: две ветки (ваш промпт как есть и
-            промпт, который поправил ИИ), в каждой старт и {extra} варианта. Потом три модели
-            голосуют за лучшую.
+            «Турнир картинок» рисует две ветки (ваш промпт как есть и промпт, который поправил ИИ). В
+            каждой старт и от {TOURNAMENT_MIN_EXTRA} до {TOURNAMENT_MAX_EXTRA} вариантов: Gemma
+            правит промпт, пока картинка ей не понравится. Потом три модели голосуют за лучшую.
           </p>
         </section>
 
@@ -888,11 +966,44 @@ function Studio({ onLocked }: { onLocked: () => void }) {
               disabled={busy || !source}
               onCheck={(version) => source && void check(version, source.blob)}
               onLike={toggleLike}
+              onAnswer={(answer) => answerRef.current?.(answer)}
             />
           )}
 
           <section aria-label="Версии" className="grid gap-4">
-            <h2 className="text-lg font-semibold">Версии: {product.name}</h2>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h2 className="text-lg font-semibold">Версии: {product.name}</h2>
+              {listed.some((version) => version.status === 'done' || version.status === 'error') &&
+                (confirmAll ? (
+                  <div className="flex flex-wrap items-center gap-2 text-sm">
+                    <span>Удалить все версии товара? Вернуть их будет нельзя.</span>
+                    <Button variant="destructive" size="sm" onClick={() => void removeAll()}>
+                      <Trash2Icon />
+                      Да, удалить
+                    </Button>
+                    <Button variant="outline" size="sm" onClick={() => setConfirmAll(false)}>
+                      Отмена
+                    </Button>
+                  </div>
+                ) : (
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    disabled={busy || deleting.length > 0}
+                    onClick={() => setConfirmAll(true)}
+                  >
+                    <Trash2Icon />
+                    Удалить все
+                  </Button>
+                ))}
+            </div>
+
+            {deleteError && (
+              <Alert variant="destructive">
+                <TriangleAlertIcon />
+                <AlertDescription>{deleteError}</AlertDescription>
+              </Alert>
+            )}
 
             {loadFailed === productId && (
               <Alert variant="destructive">
@@ -934,6 +1045,8 @@ function Studio({ onLocked }: { onLocked: () => void }) {
                       disabled={busy || !source}
                       onRetry={() => source && void run(version, source.blob)}
                       onCheck={() => source && void check(version, source.blob)}
+                      onDelete={() => void removeVersion(version)}
+                      deleting={deleting.includes(version.id)}
                     />
                   </li>
                 ))}
@@ -1024,8 +1137,9 @@ export default function PhotoStudio() {
 }
 
 const phaseText: Record<Tournament['phase'], string> = {
-  preparing: 'Переводим промпт и просим ИИ его поправить…',
-  drawing: 'Рисуем две ветки: после каждой картинки Gemma разбирает её и правит промпт…',
+  preparing: 'Определяем реальные пропорции, переводим промпт и просим ИИ его поправить…',
+  asking: 'Нужно уточнение: ответьте на вопрос ниже, и турнир продолжится.',
+  drawing: 'Рисуем две ветки: после каждой картинки Gemma решает, нравится ли она, и правит промпт…',
   voting: 'Три модели смотрят на сводную картинку и голосуют…',
   done: 'Турнир закончен.',
   stopped: 'Турнир остановлен вручную, голосования не будет.',
@@ -1040,6 +1154,7 @@ function TournamentPanel({
   disabled,
   onCheck,
   onLike,
+  onAnswer,
 }: {
   tournament: Tournament
   versions: Version[]
@@ -1049,8 +1164,11 @@ function TournamentPanel({
   disabled: boolean
   onCheck: (version: Version) => void
   onLike: (n: number) => void
+  /** Ответ на вопрос о пропорциях; пустая строка — пропустить вопрос */
+  onAnswer: (answer: string) => void
 }) {
   const [openN, setOpenN] = useState<number | null>(null)
+  const [answer, setAnswer] = useState('')
   const running = ['preparing', 'drawing', 'voting'].includes(tournament.phase)
   const branchOf = (n: number) => versions.find((version) => version.tour?.n === n)?.tour?.branch
   const nameOf = (n: number) => `№ ${n}${branchOf(n) ? ` (ветка ${branchOf(n)})` : ''}`
@@ -1086,6 +1204,55 @@ function TournamentPanel({
             : phaseText[tournament.phase]}
         </p>
       </div>
+
+      {tournament.size && (
+        <p className="rounded-lg border bg-muted/40 p-3 text-sm">
+          <span className="text-muted-foreground">Реальные пропорции: </span>
+          {tournament.size}
+        </p>
+      )}
+      {tournament.sizeNote && <p className="text-sm text-muted-foreground">{tournament.sizeNote}</p>}
+
+      {tournament.phase === 'asking' && tournament.question && (
+        <form
+          aria-label="Вопрос о пропорциях"
+          className="grid gap-3 rounded-lg border border-primary/40 bg-primary/5 p-3 sm:p-4"
+          onSubmit={(event) => {
+            event.preventDefault()
+            if (answer.trim()) {
+              onAnswer(answer.trim())
+              setAnswer('')
+            }
+          }}
+        >
+          <Label htmlFor="proportions-answer" className="text-base">
+            {tournament.question}
+          </Label>
+          <Input
+            id="proportions-answer"
+            value={answer}
+            maxLength={200}
+            onChange={(event) => setAnswer(event.target.value)}
+            placeholder="Например: высота 25 см"
+            autoComplete="off"
+          />
+          <div className="grid gap-2 sm:grid-cols-2">
+            <Button type="submit" disabled={!answer.trim()}>
+              Продолжить
+            </Button>
+            <Button
+              type="button"
+              variant="outline"
+              onClick={() => {
+                onAnswer('')
+                setAnswer('')
+              }}
+            >
+              Пропустить вопрос
+            </Button>
+          </div>
+        </form>
+      )}
 
       <p className="-mt-2 text-xs text-muted-foreground">
         Нажмите на картинку: откроются её промпт, проверка и «Скачать». Сердечко — «Мне нравится».
@@ -1125,7 +1292,13 @@ function TournamentPanel({
                 <BranchHead
                   branch={label}
                   text={label === 'А' ? tournament.original : tournament.improved?.ru}
-                  fallback={tournament.phase === 'preparing' ? 'Правим…' : 'Не получилось поправить.'}
+                  fallback={
+                    tournament.phase === 'asking'
+                      ? 'Сначала нужен ваш ответ.'
+                      : tournament.phase === 'preparing'
+                        ? 'Правим…'
+                        : 'Не получилось поправить.'
+                  }
                 />
                 {branch.map((version, index) => {
                   const n = version.tour!.n
@@ -1415,6 +1588,10 @@ function TourNode({
             </span>
           )}
           {tour.error && <span className="text-destructive">Ветка остановилась</span>}
+          {tour.end === 'satisfied' && <span className="text-muted-foreground">Gemma довольна</span>}
+          {tour.end === 'limit' && (
+            <span className="text-muted-foreground">Предел: {TOURNAMENT_MAX_EXTRA} варианта</span>
+          )}
         </div>
         {voters.length > 0 && (
           <p className="px-0.5 pb-0.5 text-xs break-words text-muted-foreground">За: {voters.join(', ')}</p>
@@ -1445,12 +1622,17 @@ function VersionCard({
   winner,
   liked,
   onLike,
+  onDelete,
+  deleting,
 }: {
   version: Version
   productId: string
   disabled: boolean
   onRetry: () => void
   onCheck: () => void
+  /** Убрать версию (только в общем списке; в графе турнира её нет) */
+  onDelete?: () => void
+  deleting?: boolean
   /** Сколько голосов набрал вариант турнира (когда голосование уже идёт) */
   votes?: number
   winner?: boolean
@@ -1460,6 +1642,7 @@ function VersionCard({
 }) {
   const working = version.status === 'translating' || version.status === 'generating'
   const checking = version.check?.status === 'checking'
+  const [confirmDelete, setConfirmDelete] = useState(false)
 
   return (
     <Card
@@ -1655,6 +1838,32 @@ function VersionCard({
             Повторить
           </Button>
         )}
+        {onDelete && (version.status === 'done' || version.status === 'error') &&
+          (confirmDelete && version.status === 'done' ? (
+            <div className="mt-1 grid gap-2 rounded-lg border border-destructive/40 p-2 text-sm">
+              <p>Удалить версию? Вернуть её будет нельзя.</p>
+              <div className="grid grid-cols-2 gap-2">
+                <Button variant="destructive" disabled={deleting} onClick={onDelete}>
+                  {deleting ? <Spinner /> : <Trash2Icon />}
+                  Удалить
+                </Button>
+                <Button variant="outline" disabled={deleting} onClick={() => setConfirmDelete(false)}>
+                  Отмена
+                </Button>
+              </div>
+            </div>
+          ) : (
+            <Button
+              variant="ghost"
+              size="sm"
+              className="justify-self-start text-muted-foreground"
+              disabled={disabled || checking}
+              onClick={version.status === 'done' ? () => setConfirmDelete(true) : onDelete}
+            >
+              <Trash2Icon />
+              {version.status === 'done' ? 'Удалить' : 'Убрать'}
+            </Button>
+          ))}
       </CardContent>
     </Card>
   )

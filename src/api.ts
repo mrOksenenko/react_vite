@@ -6,6 +6,7 @@ import type {
   ImproveResponse,
   PhotoCheckResponse,
   PhotoVersion,
+  ProportionsResponse,
   RefineResponse,
   TranslateResponse,
   VoteResponse,
@@ -185,6 +186,22 @@ export async function fetchPhotoVersions(productId: string): Promise<PhotoVersio
   return response.json()
 }
 
+/** Удалить сохранённую версию (описание и картинку). */
+export async function deletePhotoVersion(input: {
+  id: string
+  productId: string
+  createdAt: number
+}): Promise<void> {
+  const query = `productId=${encodeURIComponent(input.productId)}&createdAt=${input.createdAt}`
+  const response = await fetch(`/api/photo/versions/${encodeURIComponent(input.id)}?${query}`, {
+    method: 'DELETE',
+  }).catch(() => {
+    throw new Error('Нет связи с сервером. Попробуйте ещё раз.')
+  })
+
+  if (!response.ok) throw await errorOf(response, 'Не удалось удалить версию')
+}
+
 /** Есть ли у браузера вход в студию. */
 export async function hasStudioSession(): Promise<boolean> {
   const response = await fetch('/api/studio/session')
@@ -210,11 +227,34 @@ export async function studioLogout(): Promise<void> {
 }
 
 /** Ветка Б турнира: ИИ правит промпт до генерации (по-русски и по-английски). */
-export async function improvePrompt(prompt: string, productId: string): Promise<ImproveResponse> {
+/** Реальный размер товара из каталога и просьбы, или вопрос владельцу, если размер определить нельзя. */
+export async function checkProportions(input: {
+  prompt: string
+  productId: string
+  /** Ответ владельца на вопрос (второй заход) */
+  answer?: string
+}): Promise<ProportionsResponse> {
+  const response = await fetch('/api/photo/proportions', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(input),
+  }).catch(() => {
+    throw new Error('Нет связи с сервером. Попробуйте ещё раз.')
+  })
+
+  if (!response.ok) throw await errorOf(response, 'Не удалось определить пропорции')
+  return response.json()
+}
+
+export async function improvePrompt(
+  prompt: string,
+  productId: string,
+  size?: string,
+): Promise<ImproveResponse> {
   const response = await fetch('/api/photo/improve', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ prompt, productId }),
+    body: JSON.stringify({ prompt, productId, size }),
   }).catch(() => {
     throw new Error('Нет связи с сервером. Попробуйте ещё раз.')
   })
@@ -231,6 +271,8 @@ export async function critiquePhoto(input: {
   originalRu: string
   promptRu: string
   english: string
+  /** Реальный размер товара (если известен) */
+  size?: string
 }): Promise<CritiqueResponse> {
   const form = new FormData()
   form.append('source', input.source, 'source.png')
@@ -239,6 +281,7 @@ export async function critiquePhoto(input: {
   form.append('originalRu', input.originalRu)
   form.append('promptRu', input.promptRu)
   form.append('english', input.english)
+  if (input.size) form.append('size', input.size)
 
   const response = await fetch('/api/photo/critique', { method: 'POST', body: form }).catch(() => {
     throw new Error('Нет связи с сервером. Попробуйте ещё раз.')
@@ -254,12 +297,14 @@ export async function votePhoto(input: {
   model: string
   numbers: number[]
   request: string
+  size?: string
 }): Promise<VoteResponse> {
   const form = new FormData()
   form.append('sheet', input.sheet, 'sheet.jpg')
   form.append('model', input.model)
   form.append('numbers', input.numbers.join(','))
   form.append('request', input.request)
+  if (input.size) form.append('size', input.size)
 
   const response = await fetch('/api/photo/vote', { method: 'POST', body: form }).catch(() => {
     throw new Error('Нет связи с сервером. Попробуйте ещё раз.')

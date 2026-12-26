@@ -409,7 +409,8 @@ async function saveVersion(
   const mime = detectMime(input.base64)
   const bytes = Uint8Array.from(atob(input.base64), (char) => char.charCodeAt(0))
 
-  // Номер = сколько версий у товара уже есть + 1 (удалять версии нельзя, номера не съезжают).
+  // Номер = сколько версий у товара уже есть + 1. Если часть версий удалили, номер может повториться,
+  // но у живых версий номера не совпадают: страница присылает максимум показанных + 1.
   // list() в KV отстаёт на секунды: версии, сделанные подряд (цепочка), ещё не видны, поэтому
   // страница присылает свой номер (макс. из показанных + 1), и берётся бо́льший.
   let count = 0
@@ -433,13 +434,12 @@ async function saveVersion(
 
   // Сначала картинка, потом описание: в списке не бывает версий без картинки
   await env.PHOTOS.put(imageKey(id), bytes, { metadata: { mime } })
-  const reversed = String(9_999_999_999_999 - createdAt).padStart(13, '0')
-  await env.PHOTOS.put(
-    `${metaPrefix(input.productId)}${reversed}:${id}`,
-    JSON.stringify(version),
-  )
+  await env.PHOTOS.put(metaKey(input.productId, createdAt, id), JSON.stringify(version))
   return version
 }
+
+const metaKey = (productId: string, createdAt: number, id: string) =>
+  `${metaPrefix(productId)}${String(9_999_999_999_999 - createdAt).padStart(13, '0')}:${id}`
 
 /** Последние версии одного товара, новые первыми. */
 export async function handleVersions(request: Request, env: Env): Promise<Response> {
@@ -467,6 +467,32 @@ export async function handleVersions(request: Request, env: Env): Promise<Respon
 }
 
 export const ID_PATTERN = /^[0-9a-f-]{36}$/
+
+/** Удалить версию: описание и картинку. Время создания берём у страницы, но ключ проверяем по содержимому. */
+export async function handleDeleteVersion(id: string, request: Request, env: Env): Promise<Response> {
+  if (!ID_PATTERN.test(id)) return error('Не найдено', 404)
+  const params = new URL(request.url).searchParams
+  const productId = params.get('productId')
+  if (!products.some((p) => p.id === productId)) return error('Неизвестный товар')
+  const createdAt = Number(params.get('createdAt'))
+  if (!Number.isSafeInteger(createdAt) || createdAt <= 0 || createdAt > 9_999_999_999_999) {
+    return error('Некорректное время версии')
+  }
+
+  try {
+    const key = metaKey(productId as string, createdAt, id)
+    const found = await env.PHOTOS.get<PhotoVersion>(key, 'json')
+    if (!found || found.id !== id || found.productId !== productId) return error('Версия не найдена', 404)
+
+    // Сначала описание, потом картинка: в списке не бывает версий без картинки
+    await env.PHOTOS.delete(key)
+    await env.PHOTOS.delete(imageKey(id))
+    return Response.json({ ok: true })
+  } catch (cause) {
+    console.error('delete version failed', cause)
+    return error('Не удалось удалить версию', 502)
+  }
+}
 
 /** Сама картинка. Версии не меняются, поэтому кэшируем надолго. */
 export async function handleImage(id: string, env: Env): Promise<Response> {

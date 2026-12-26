@@ -3,13 +3,14 @@ import { handleConsultant } from './consultant'
 import { handleOrderConfirm } from './order'
 import {
   handleCheck,
+  handleDeleteVersion,
   handleImage,
   handlePhoto,
   handleRefine,
   handleTranslate,
   handleVersions,
 } from './photo'
-import { handleCritique, handleImprove, handleVote } from './tournament'
+import { handleCritique, handleImprove, handleProportions, handleVote } from './tournament'
 import {
   MAX_QUANTITY,
   deliveryPrice,
@@ -129,6 +130,10 @@ export default {
       return handlePhoto(request, env)
     }
 
+    if (pathname === '/api/photo/proportions' && request.method === 'POST') {
+      return handleProportions(request, env)
+    }
+
     if (pathname === '/api/photo/improve' && request.method === 'POST') {
       return handleImprove(request, env)
     }
@@ -151,6 +156,10 @@ export default {
 
     if (pathname === '/api/photo/versions' && request.method === 'GET') {
       return handleVersions(request, env)
+    }
+
+    if (pathname.startsWith('/api/photo/versions/') && request.method === 'DELETE') {
+      return handleDeleteVersion(pathname.slice('/api/photo/versions/'.length), request, env)
     }
 
     if (pathname.startsWith('/api/photo/image/') && request.method === 'GET') {

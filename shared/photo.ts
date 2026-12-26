@@ -44,6 +44,12 @@ export type RefineResponse =
   | { skip: false; lineRu: string; lineEn: string }
   | { skip: true; why: string }
 
+/** Самая длинная заметка о реальном размере товара */
+export const MAX_SIZE_NOTE = 300
+
+/** Реальные пропорции: размер товара известен, или ИИ задаёт владельцу вопрос */
+export type ProportionsResponse = { known: true; size: string } | { known: false; question: string }
+
 /** ИИ поправил промпт до генерации (ветка Б турнира) */
 export interface ImproveResponse {
   ru: string
@@ -52,6 +58,8 @@ export interface ImproveResponse {
 
 /** ИИ посмотрел на картинку: что не так и какую строку дописать в промпт */
 export interface CritiqueResponse {
+  /** Картинка нравится: товар тот же, просьба выполнена, пропорции и аккуратность в порядке */
+  good: boolean
   problem: string
   lineRu: string
   lineEn: string
