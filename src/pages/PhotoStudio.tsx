@@ -2,6 +2,7 @@ import {
   ArrowLeftIcon,
   CheckIcon,
   DownloadIcon,
+  HeartIcon,
   LockKeyholeIcon,
   LogOutIcon,
   RefreshCwIcon,
@@ -69,6 +70,8 @@ interface Tournament {
   improved?: { ru: string; en: string }
   /** Голос каждой модели по её id из VOTE_MODELS */
   votes: Record<string, { status: 'voting' | 'done' | 'error'; winner?: number; reason?: string; error?: string }>
+  /** Вариант, который понравился владельцу магазина. В счёт моделей не входит */
+  liked?: number
   error?: string
 }
 
@@ -192,12 +195,6 @@ async function buildSheet(source: Blob, variants: { n: number; storedId: string 
     ),
   )
 }
-
-const ideas = [
-  'Чистый белый фон, мягкий студийный свет',
-  'Игрушка на заснеженной ёлке, боке гирлянд',
-  'Яркие блики и чёткие детали, как на каталожном фото',
-]
 
 const statusText: Record<'translating' | 'generating', string> = {
   translating: 'Переводим промпт на английский…',
@@ -550,6 +547,13 @@ function Studio({ onLocked }: { onLocked: () => void }) {
     }
   }
 
+  /** «Мне нравится»: один выбор на турнир, повторный клик снимает его. Счёт голосов моделей не меняется. */
+  function toggleLike(n: number) {
+    setTournament((current) =>
+      current ? { ...current, liked: current.liked === n ? undefined : n } : current,
+    )
+  }
+
   function patchTour(id: string, changes: Partial<NonNullable<Version['tour']>>) {
     setVersions((list) =>
       list.map((version) =>
@@ -801,21 +805,6 @@ function Studio({ onLocked }: { onLocked: () => void }) {
               placeholder="Например: поставь игрушку на белый фон и добавь мягкую тень"
               disabled={busy}
             />
-            <div className="flex flex-wrap gap-2">
-              {ideas.map((idea) => (
-                <Button
-                  key={idea}
-                  type="button"
-                  variant="outline"
-                  size="sm"
-                  disabled={busy}
-                  onClick={() => setPrompt(idea)}
-                  className="h-auto! max-w-full py-1.5 text-left whitespace-normal!"
-                >
-                  {idea}
-                </Button>
-              ))}
-            </div>
           </div>
 
           <Button
@@ -880,65 +869,69 @@ function Studio({ onLocked }: { onLocked: () => void }) {
           </p>
         </section>
 
-        {tournament && tournament.productId === productId && (
-          <TournamentPanel
-            tournament={tournament}
-            versions={tourVersions}
-            product={product}
-            disabled={busy || !source}
-            onCheck={(version) => source && void check(version, source.blob)}
-          />
-        )}
-
-        <section aria-label="Версии" className="grid gap-4">
-          <h2 className="text-lg font-semibold">Версии: {product.name}</h2>
-
-          {loadFailed === productId && (
-            <Alert variant="destructive">
-              <TriangleAlertIcon />
-              <AlertDescription className="flex flex-wrap items-center gap-2">
-                Не удалось загрузить сохранённые версии.
-                <Button
-                  variant="outline"
-                  size="sm"
-                  onClick={() => {
-                    setLoadFailed(null)
-                    setLoadAttempt((n) => n + 1)
-                  }}
-                >
-                  Повторить
-                </Button>
-              </AlertDescription>
-            </Alert>
+        {/* Турнир и версии — одна колонка: иначе «Версии» уезжают под левую колонку и налезают на неё */}
+        <div className="grid min-w-0 gap-6">
+          {tournament && tournament.productId === productId && (
+            <TournamentPanel
+              tournament={tournament}
+              versions={tourVersions}
+              product={product}
+              disabled={busy || !source}
+              onCheck={(version) => source && void check(version, source.blob)}
+              onLike={toggleLike}
+            />
           )}
 
-          {listed.length === 0 ? (
-            tourVersions.length > 0 ? null : loadingVersions ? (
-              <div className="grid justify-items-center gap-3 p-6 text-muted-foreground">
-                <Spinner className="size-6" aria-label="Загружаем версии" />
-                <p>Загружаем версии…</p>
-              </div>
+          <section aria-label="Версии" className="grid gap-4">
+            <h2 className="text-lg font-semibold">Версии: {product.name}</h2>
+
+            {loadFailed === productId && (
+              <Alert variant="destructive">
+                <TriangleAlertIcon />
+                <AlertDescription className="flex flex-wrap items-center gap-2">
+                  Не удалось загрузить сохранённые версии.
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    onClick={() => {
+                      setLoadFailed(null)
+                      setLoadAttempt((n) => n + 1)
+                    }}
+                  >
+                    Повторить
+                  </Button>
+                </AlertDescription>
+              </Alert>
+            )}
+
+            {listed.length === 0 ? (
+              tourVersions.length > 0 ? null : loadingVersions ? (
+                <div className="grid justify-items-center gap-3 p-6 text-muted-foreground">
+                  <Spinner className="size-6" aria-label="Загружаем версии" />
+                  <p>Загружаем версии…</p>
+                </div>
+              ) : (
+                <p className="rounded-lg border border-dashed p-6 text-center text-muted-foreground">
+                  Версий пока нет. Напишите промпт и нажмите «Создать».
+                </p>
+              )
             ) : (
-              <p className="rounded-lg border border-dashed p-6 text-center text-muted-foreground">
-                Версий пока нет. Напишите промпт и нажмите «Создать».
-              </p>
-            )
-          ) : (
-            <ul className="grid gap-4 sm:grid-cols-2">
-              {listed.map((version) => (
-                <li key={version.id}>
-                  <VersionCard
-                    version={version}
-                    productId={product.id}
-                    disabled={busy || !source}
-                    onRetry={() => source && void run(version, source.blob)}
-                    onCheck={() => source && void check(version, source.blob)}
-                  />
-                </li>
-              ))}
-            </ul>
-          )}
-        </section>
+              <ul className="grid gap-4 sm:grid-cols-2">
+                {listed.map((version) => (
+                  <li key={version.id}>
+                    <VersionCard
+                      version={version}
+                      productId={product.id}
+                      disabled={busy || !source}
+                      onRetry={() => source && void run(version, source.blob)}
+                      onCheck={() => source && void check(version, source.blob)}
+                    />
+                  </li>
+                ))}
+              </ul>
+            )}
+          </section>
+        </div>
       </main>
     </>
   )
@@ -1036,12 +1029,14 @@ function TournamentPanel({
   product,
   disabled,
   onCheck,
+  onLike,
 }: {
   tournament: Tournament
   versions: Version[]
   product: Product
   disabled: boolean
   onCheck: (version: Version) => void
+  onLike: (n: number) => void
 }) {
   const running = ['preparing', 'drawing', 'voting'].includes(tournament.phase)
   const branchOf = (n: number) => versions.find((version) => version.tour?.n === n)?.tour?.branch
@@ -1113,6 +1108,8 @@ function TournamentPanel({
                     disabled={disabled}
                     onRetry={() => {}}
                     onCheck={() => onCheck(version)}
+                    liked={tournament.liked === version.tour!.n}
+                    onLike={() => onLike(version.tour!.n)}
                     votes={Object.keys(tournament.votes).length > 0 ? (counts.get(version.tour!.n) ?? 0) : undefined}
                     winner={decided && leaders.length === 1 && leaders[0] === version.tour!.n}
                   />
@@ -1193,6 +1190,29 @@ function TournamentPanel({
           </div>
         </div>
       )}
+
+      {tournament.liked !== undefined && (
+        <div aria-label="Ваш выбор" className="grid gap-1 rounded-lg border border-primary/40 bg-primary/5 p-3 text-sm sm:p-4">
+          <p className="font-medium">Ваш выбор: {nameOf(tournament.liked)}</p>
+          {decided && voted > 0 && (
+            <p className="text-muted-foreground">
+              За него проголосовали моделей: {counts.get(tournament.liked) ?? 0} из {voted}.{' '}
+              {leaders.length === 1 && leaders[0] === tournament.liked
+                ? 'Ваш выбор совпал с победителем моделей.'
+                : leaders.includes(tournament.liked)
+                  ? 'Он входит в ничью моделей.'
+                  : leaders.length > 0
+                    ? `Модели выбрали другое: ${leaders.map(nameOf).join(' и ')}.`
+                    : ''}
+            </p>
+          )}
+          {!decided && (
+            <p className="text-muted-foreground">
+              Голосование моделей ещё не закончено: сравнение появится после него.
+            </p>
+          )}
+        </div>
+      )}
     </section>
   )
 }
@@ -1205,6 +1225,8 @@ function VersionCard({
   onCheck,
   votes,
   winner,
+  liked,
+  onLike,
 }: {
   version: Version
   productId: string
@@ -1214,6 +1236,9 @@ function VersionCard({
   /** Сколько голосов набрал вариант турнира (когда голосование уже идёт) */
   votes?: number
   winner?: boolean
+  /** Владелец отметил вариант «Мне нравится» (только карточки турнира) */
+  liked?: boolean
+  onLike?: () => void
 }) {
   const working = version.status === 'translating' || version.status === 'generating'
   const checking = version.check?.status === 'checking'
@@ -1357,6 +1382,11 @@ function VersionCard({
               Голосов: {votes}
             </span>
           )}
+          {liked && (
+            <span className="ml-2 rounded-full bg-primary/15 px-2 py-0.5 align-middle text-xs font-medium text-primary">
+              Ваш выбор
+            </span>
+          )}
           {winner && (
             <span className="ml-2 rounded-full bg-primary px-2 py-0.5 align-middle text-xs font-medium text-primary-foreground">
               Победитель
@@ -1394,6 +1424,12 @@ function VersionCard({
               </a>
             </Button>
           </div>
+        )}
+        {version.status === 'done' && version.url && onLike && (
+          <Button variant={liked ? 'default' : 'outline'} aria-pressed={liked} onClick={onLike}>
+            <HeartIcon className={liked ? 'fill-current' : ''} />
+            {liked ? 'Ваш выбор' : 'Мне нравится'}
+          </Button>
         )}
         {version.status === 'error' && !version.tour && (
           <Button variant="outline" className="mt-1" disabled={disabled} onClick={onRetry}>
